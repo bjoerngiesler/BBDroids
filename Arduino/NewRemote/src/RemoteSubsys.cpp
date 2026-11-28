@@ -4,6 +4,8 @@
 #include <WiFi.h>
 #include "nvs_flash.h"
 #include "nvs.h"
+#include <esp_wifi.h>
+#include <esp_now.h>
 
 extern bool isLeftRemote;
 
@@ -12,7 +14,7 @@ using namespace bb::rmt;
 RemoteSubsys RemoteSubsys::inst;
 
 const std::string RemoteSubsys::INTERREMOTE_PROTOCOL_NAME = "default";
-static const ProtocolType INTERREMOTE_PROTOCOL_TYPE = MONACO_ESPNOW;
+static const ProtocolType INTERREMOTE_PROTOCOL_TYPE = MONACO_XBEE;  // the interremote protocol is always Monaco/XBee, for now
 static const char* STORAGE_NAMESPACE = "rss";
 
 static const char *HELP = 
@@ -27,7 +29,18 @@ static const char *HELP =
 "\tinfo {current|inter}                 Print information on the given protocol (paired nodes, etc)\n"\
 "\tpair {current|inter} {<name>|<addr>} Pair the given protocol with the given name/addr (must have been discovered earlier)\n"
 "\tprint_storage                        Print a description of storage contents\n"\
-"\tcommit_storage                       Write storage to flash\n";
+"\tcommit_storage                       Write storage to flash\n"\
+"\tparams list [<group>]                List parameter groups and parameters (type, bounds, value)\n"\
+"\tparams set <group> <name> <value>    Set a parameter (not saved until \"params save\")\n"\
+"\tparams save                          Save all parameters to flash\n"\
+"\tparams load                          Load all parameters from flash (unsaved changes are lost)\n"\
+"\twifi                                 Show radio state (Wi-Fi mode, channel, power save, ESP-NOW peers)\n"\
+"\tparams query {current|inter} {<name>|<addr>} [<group>]\n"\
+"\t                                     Retrieve and list the parameters of a paired node over the network\n"\
+"\tparams rset {current|inter} {<name>|<addr>} <group> <param> <value>\n"\
+"\t                                     Set a parameter on a paired node (not saved there until rsave)\n"\
+"\tparams rsave {current|inter} {<name>|<addr>}\n"\
+"\t                                     Ask a paired node to save its parameters\n";
 
 
 // One NVS key per storage item: "proto_dir" for the directory, "proto_<n>" for the block in slot n.
@@ -147,7 +160,6 @@ Result RemoteSubsys::initialize() {
     }
 
     removeLegacyStorage();
-    setupButtonParams();
     MUDPProtocol::setNetworkSetupCallback(udpNetworkSetup);
     ProtocolFactory::setMemoryReadFunction(memoryRead);
     ProtocolFactory::setMemoryWriteFunction(memoryWrite);
@@ -206,12 +218,30 @@ Result RemoteSubsys::initialize() {
     current_->setStationId(0);
     current_->setStationDetail(isLeftRemote ? PACKET_SOURCE_LEFT_REMOTE : PACKET_SOURCE_RIGHT_REMOTE);
 
+    // Parameters: stored in NVS, one entry per group (see paramRead/paramWrite), loaded in start() once all
+    // groups (Display, Input) are registered.
+    ParameterRegistry::global().setStorageFunctions(paramRead, paramWrite);
+    {
+        ParameterGroup& g = ParameterRegistry::global().group("remote");
+        auto apply = [this](bb::rmt::Parameter&, bb::rmt::Parameter::Source) { applyButtonParams(); };
+        g.add("btn1Mode", buttonParams_.mode[0]).range(0, 1).help("0 = immediate, 1 = toggle").onChange(apply);
+        g.add("btn2Mode", buttonParams_.mode[1]).range(0, 1).help("0 = immediate, 1 = toggle").onChange(apply);
+        g.add("btn3Mode", buttonParams_.mode[2]).range(0, 1).help("0 = immediate, 1 = toggle").onChange(apply);
+        g.add("btn4Mode", buttonParams_.mode[3]).range(0, 1).help("0 = immediate, 1 = toggle").onChange(apply);
+        g.add("btnjoyMode", buttonParams_.mode[4]).range(0, 1).help("0 = immediate, 1 = toggle").onChange(apply);
+        g.add("incrRotBtn", buttonParams_.incrRotBtn).range(0, Input::BUTTON_NONE)
+            .help("0..3 = Button 1..4, 4 = Joy, 8 = none").onChange(apply);
+    }
+
     initialized_ = true;
 
     return Subsystem::initialize("rss", "Remote Subsystem",  HELP);
 }
 
 Result RemoteSubsys::start() {
+    // All parameter groups are registered by now (Display, Input and we were initialized before start()).
+    if(ParameterRegistry::global().load(true) == false) bb::printf("No stored parameters loaded\n");
+    applyButtonParams();
     return Subsystem::start();
 }
 
@@ -489,6 +519,29 @@ Result RemoteSubsys::handleConsoleCommand(const std::vector<String>& words, Cons
         }
     }
 
+    if(words[0] == "wifi") {
+        wifi_mode_t mode = WIFI_MODE_NULL;
+        esp_wifi_get_mode(&mode);
+        uint8_t primary = 0; wifi_second_chan_t second = WIFI_SECOND_CHAN_NONE;
+        esp_wifi_get_channel(&primary, &second);
+        wifi_ps_type_t ps = WIFI_PS_NONE;
+        esp_wifi_get_ps(&ps);
+        esp_now_peer_num_t peers = {0, 0};
+        esp_err_t peerErr = esp_now_get_peer_num(&peers);
+        const char* modes[] = {"NULL", "STA", "AP", "AP_STA"};
+        const char* pss[] = {"none", "min modem", "max modem"};
+        stream->printf("Wi-Fi mode %s, channel %u, power save %s, MAC %s, STA status %d\n",
+                       mode <= WIFI_MODE_APSTA ? modes[mode] : "?", primary, ps <= WIFI_PS_MAX_MODEM ? pss[ps] : "?",
+                       WiFi.macAddress().c_str(), (int)WiFi.status());
+        if(peerErr == ESP_OK) stream->printf("ESP-NOW peers: %d (%d encrypted)\n", peers.total_num, peers.encrypt_num);
+        else stream->printf("ESP-NOW: %s\n", esp_err_to_name(peerErr));
+        return RES_OK;
+    }
+
+    if(words[0] == "params") {
+        return handleParamsCommand(words, stream);
+    }
+
     if(words[0] == "info") {
         if(words.size() != 2) return RES_CMD_INVALID_ARGUMENT_COUNT;
 
@@ -573,27 +626,6 @@ void RemoteSubsys::protocolPairedCB(Protocol* proto, const NodeDescription& node
 }
 
 
-bb::ConfigStorage::HANDLE RemoteSubsys::buttonParamsHandle_;
-
-static const char* BUTTON_PARAM_NAMES[5] = {"btn1_mode", "btn2_mode", "btn3_mode", "btn4_mode", "btnjoy_mode"};
-
-void RemoteSubsys::setupButtonParams() {
-    for(int i=0; i<5; i++) {
-        addParameter(BUTTON_PARAM_NAMES[i], "Button mode: 0 = immediate, 1 = toggle", buttonParams_.mode[i], 1);
-    }
-    addParameter("incr_rot_btn", "Button for incremental rotation: 0..3 = Button 1..4, 4 = Joy, 8 = none",
-                 buttonParams_.incrRotBtn, Input::BUTTON_NONE);
-
-    buttonParamsHandle_ = ConfigStorage::storage.reserveBlock("rbtn", sizeof(buttonParams_), (uint8_t*)&buttonParams_);
-    if(ConfigStorage::storage.blockIsValid(buttonParamsHandle_)) {
-        ConfigStorage::storage.readBlock(buttonParamsHandle_);
-    } else {
-        bb::printf("Button parameters not stored yet, using defaults\n");
-        ConfigStorage::storage.writeBlock(buttonParamsHandle_);
-    }
-    applyButtonParams();
-}
-
 // Sanitize and push the parameters into Input.
 void RemoteSubsys::applyButtonParams() {
     for(int i=0; i<5; i++) {
@@ -605,16 +637,279 @@ void RemoteSubsys::applyButtonParams() {
     Input::inst.setIncrementalRot(Input::Button(buttonParams_.incrRotBtn));
 }
 
-void RemoteSubsys::parameterChangedCallback(const String& name) {
-    if(name == "incr_rot_btn" || name.endsWith("_mode")) applyButtonParams();
-}
-
 bool RemoteSubsys::setButtonFunction(Input::Button btn, Input::ButtonMode mode, bool incrementalRot) {
     if(btn > Input::BUTTON_JOY) return false;
     buttonParams_.mode[btn] = mode;
     if(incrementalRot) buttonParams_.incrRotBtn = btn;
     else if(buttonParams_.incrRotBtn == unsigned(btn)) buttonParams_.incrRotBtn = Input::BUTTON_NONE;
     applyButtonParams();
-    if(ConfigStorage::storage.writeBlock(buttonParamsHandle_) != RES_OK) return false;
-    return ConfigStorage::storage.commit() == RES_OK;
+    return ParameterRegistry::global().save();   // the UI saves on OK
+}
+
+
+// ---- Parameters (ParameterRegistry) ----
+
+// NVS namespace of its own, so parameter keys can't collide with the protocol storage keys.
+static const char* PARAM_NAMESPACE = "params";
+
+int RemoteSubsys::paramRead(const std::string& key, void* data, size_t maxSize) {
+    nvs_handle_t handle;
+    if(nvs_open(PARAM_NAMESPACE, NVS_READONLY, &handle) != ESP_OK) return -1;   // nothing stored yet
+    size_t size = maxSize;
+    esp_err_t err = nvs_get_blob(handle, key.c_str(), data, &size);
+    nvs_close(handle);
+    return err == ESP_OK ? int(size) : -1;
+}
+
+bool RemoteSubsys::paramWrite(const std::string& key, const void* data, size_t size) {
+    nvs_handle_t handle;
+    if(nvs_open(PARAM_NAMESPACE, NVS_READWRITE, &handle) != ESP_OK) return false;
+    esp_err_t err = nvs_set_blob(handle, key.c_str(), data, size);
+    if(err == ESP_OK) err = nvs_commit(handle);
+    nvs_close(handle);
+    if(err != ESP_OK) bb::printf("Error (%s) writing parameters \"%s\"\n", esp_err_to_name(err), key.c_str());
+    return err == ESP_OK;
+}
+
+static const char* paramTypeName(bb::rmt::Parameter::Type t) {
+    switch(t) {
+    case bb::rmt::Parameter::TYPE_BOOL: return "bool";
+    case bb::rmt::Parameter::TYPE_INT: return "int";
+    case bb::rmt::Parameter::TYPE_FLOAT: return "float";
+    case bb::rmt::Parameter::TYPE_STRING: return "string";
+    default: return "?";
+    }
+}
+
+// One line per parameter: name, type, bounds (or max length for strings), value, flags, help.
+// Shared by local parameters and those retrieved from another node.
+static void printParameterLine(ConsoleStream* stream, const std::string& name, bb::rmt::Parameter::Type type,
+                               bool hasMin, bool hasMax, ParameterValue min, ParameterValue max, uint8_t maxLen,
+                               const std::string& valueStr, bool readOnly, bool secret, const std::string& help) {
+    std::string bounds;
+    char buf[64];
+    if(type == bb::rmt::Parameter::TYPE_STRING) {
+        snprintf(buf, sizeof(buf), "max %u chars", (unsigned)maxLen);
+        bounds = buf;
+    } else if(hasMin || hasMax) {
+        auto fmt = [type](ParameterValue v) {
+            char b[24];
+            if(type == bb::rmt::Parameter::TYPE_FLOAT) snprintf(b, sizeof(b), "%g", v.f);
+            else snprintf(b, sizeof(b), "%ld", (long)v.i);
+            return std::string(b);
+        };
+        bounds = "[" + (hasMin ? fmt(min) : std::string("")) + ".." + (hasMax ? fmt(max) : std::string("")) + "]";
+    }
+    std::string value = secret ? "****" : (type == bb::rmt::Parameter::TYPE_STRING ? "\"" + valueStr + "\"" : valueStr);
+    std::string flags;
+    if(readOnly) flags += " read-only";
+    if(secret) flags += " secret";
+    stream->printf("  %-17s %-6s %-14s = %s%s%s%s\n", name.c_str(), paramTypeName(type), bounds.c_str(),
+                   value.c_str(), flags.c_str(), help.empty() ? "" : "   # ", help.c_str());
+}
+
+static void printParameter(bb::rmt::Parameter& p, ConsoleStream* stream) {
+    printParameterLine(stream, p.name(), p.type(), p.hasMin(), p.hasMax(), p.minValue(), p.maxValue(), p.maxLength(),
+                       p.valueString(), p.isReadOnly(), p.isSecret(), p.helpText());
+}
+
+// Parameters of another node. Help texts aren't transmitted.
+static void printRemoteParameter(const RemoteParameter& p, ConsoleStream* stream) {
+    std::string valueStr;
+    if(p.type == bb::rmt::Parameter::TYPE_STRING) {
+        valueStr = p.stringValue;
+    } else {
+        char b[24];
+        if(p.type == bb::rmt::Parameter::TYPE_FLOAT) snprintf(b, sizeof(b), "%g", p.value.f);
+        else if(p.type == bb::rmt::Parameter::TYPE_BOOL) snprintf(b, sizeof(b), "%s", p.value.i ? "true" : "false");
+        else snprintf(b, sizeof(b), "%ld", (long)p.value.i);
+        valueStr = b;
+    }
+    printParameterLine(stream, p.name, p.type, p.hasMin, p.hasMax, p.min, p.max, p.maxLength(),
+                       valueStr, p.readOnly, p.secret, "");
+}
+
+// Find a paired node of proto by name or address string.
+bool RemoteSubsys::findPairedNode(Protocol* proto, const std::string& nameOrAddr, NodeDescription& node) {
+    for(const NodeDescription& nd: proto->pairedNodes()) {
+        if(nd.name == nameOrAddr || nd.addr.toString() == nameOrAddr) { node = nd; return true; }
+    }
+    return false;
+}
+
+Result RemoteSubsys::handleParamsCommand(const std::vector<String>& words, ConsoleStream* stream) {
+    ParameterRegistry& reg = ParameterRegistry::global();
+    if(words.size() < 2) return RES_CMD_INVALID_ARGUMENT_COUNT;
+
+    if(words[1] == "list") {
+        if(words.size() > 3) return RES_CMD_INVALID_ARGUMENT_COUNT;
+        bool found = false;
+        for(uint8_t gi=0; gi<reg.numGroups(); gi++) {
+            ParameterGroup* g = reg.groupAt(gi);
+            if(words.size() == 3 && g->name() != words[2].c_str()) continue;
+            found = true;
+            stream->printf("%s (%u parameters)\n", g->name().c_str(), (unsigned)g->numParameters());
+            for(uint8_t pi=0; pi<g->numParameters(); pi++) printParameter(*g->parameterAt(pi), stream);
+        }
+        if(!found) stream->printf(words.size() == 3 ? "No group \"%s\".\n" : "No parameters.\n", words.size() == 3 ? words[2].c_str() : "");
+        return RES_OK;
+    }
+
+    if(words[1] == "set") {
+        if(words.size() < 5) return RES_CMD_INVALID_ARGUMENT_COUNT;
+        bb::rmt::Parameter* p = reg.find(words[2].c_str(), words[3].c_str());
+        if(p == nullptr) {
+            stream->printf("No parameter \"%s\" in group \"%s\" -- try \"params list\".\n", words[3].c_str(), words[2].c_str());
+            return RES_PARAM_NO_SUCH_PARAMETER;
+        }
+        // strings may contain spaces: take the rest of the line
+        std::string value = words[4].c_str();
+        for(size_t i=5; i<words.size(); i++) value += std::string(" ") + words[i].c_str();
+        if(p->isReadOnly()) {
+            stream->printf("%s.%s is read-only.\n", words[2].c_str(), words[3].c_str());
+            return RES_PARAM_INVALID_VALUE;
+        }
+        bool ok = (p->type() == bb::rmt::Parameter::TYPE_STRING) ? p->setString(value) : p->setFromString(value);
+        if(!ok) {
+            stream->printf("Invalid value \"%s\" for %s.%s (%s).\n", value.c_str(), words[2].c_str(), words[3].c_str(),
+                           p->description().c_str());
+            return RES_PARAM_INVALID_VALUE;
+        }
+        printParameter(*p, stream);
+        stream->printf("Not saved yet -- \"params save\" to keep it.\n");
+        return RES_OK;
+    }
+
+    if(words[1] == "save") {
+        if(words.size() != 2) return RES_CMD_INVALID_ARGUMENT_COUNT;
+        if(!reg.save()) { stream->printf("Saving parameters failed.\n"); return RES_CMD_FAILURE; }
+        stream->printf("Saved %u groups.\n", (unsigned)reg.numGroups());
+        return RES_OK;
+    }
+
+    if(words[1] == "load") {
+        if(words.size() != 2) return RES_CMD_INVALID_ARGUMENT_COUNT;
+        if(!reg.load(true)) { stream->printf("Loading parameters failed (nothing stored?).\n"); return RES_CMD_FAILURE; }
+        applyButtonParams();
+        stream->printf("Loaded.\n");
+        return RES_OK;
+    }
+
+    if(words[1] == "query") {
+        if(words.size() < 4 || words.size() > 5) return RES_CMD_INVALID_ARGUMENT_COUNT;
+        Protocol *proto = (words[2]=="current" ? current_ : (words[2]=="inter" ? interremote_ : nullptr));
+        if(proto == nullptr) {
+            stream->printf("Unknown protocol \"%s\" (current or inter).\n", words[2].c_str());
+            return RES_CMD_INVALID_ARGUMENT;
+        }
+        NodeDescription node;
+        if(!findPairedNode(proto, words[3].c_str(), node)) {
+            stream->printf("No paired node \"%s\" -- try \"info %s\".\n", words[3].c_str(), words[2].c_str());
+            return RES_CMD_INVALID_ARGUMENT;
+        }
+
+        stream->printf("Retrieving parameters from %s... ", std::string(node.name).c_str());
+        bb::Runloop::runloop.excuseOverrun();    // waits for replies over the network
+        if(!proto->retrieveParameters(node)) {
+            stream->printf("failed (not reachable, or the protocol doesn't support parameters).\n");
+            return RES_SUBSYS_COMM_ERROR;
+        }
+        stream->printf("done.\n");
+
+        bool found = false;
+        for(const RemoteParameterGroup& g: proto->remoteParameters(node.addr)) {
+            if(words.size() == 5 && g.name != words[4].c_str()) continue;
+            found = true;
+            stream->printf("%s (%u parameters)\n", g.name.c_str(), (unsigned)g.parameters.size());
+            for(const RemoteParameter& p: g.parameters) printRemoteParameter(p, stream);
+        }
+        if(!found) stream->printf(words.size() == 5 ? "No group \"%s\".\n" : "No parameters.\n", words.size() == 5 ? words[4].c_str() : "");
+        return RES_OK;
+    }
+
+    if(words[1] == "rset" || words[1] == "rsave") {
+        bool isSet = (words[1] == "rset");
+        if(isSet ? words.size() < 7 : words.size() != 4) return RES_CMD_INVALID_ARGUMENT_COUNT;
+        Protocol *proto = (words[2]=="current" ? current_ : (words[2]=="inter" ? interremote_ : nullptr));
+        if(proto == nullptr) {
+            stream->printf("Unknown protocol \"%s\" (current or inter).\n", words[2].c_str());
+            return RES_CMD_INVALID_ARGUMENT;
+        }
+        NodeDescription node;
+        if(!findPairedNode(proto, words[3].c_str(), node)) {
+            stream->printf("No paired node \"%s\" -- try \"info %s\".\n", words[3].c_str(), words[2].c_str());
+            return RES_CMD_INVALID_ARGUMENT;
+        }
+        bb::Runloop::runloop.excuseOverrun();    // waits for replies over the network
+
+        if(!isSet) {
+            if(!proto->saveRemoteParameters(node)) {
+                stream->printf("Saving parameters on %s failed (not reachable, or we're not paired as configurator).\n",
+                               std::string(node.name).c_str());
+                return RES_SUBSYS_COMM_ERROR;
+            }
+            stream->printf("Parameters saved on %s.\n", std::string(node.name).c_str());
+            return RES_OK;
+        }
+
+        // The set needs the parameter's type from the cache; fill it if this node hasn't been queried yet.
+        std::string group = words[4].c_str(), name = words[5].c_str();
+        auto findCached = [&]() -> const RemoteParameter* {
+            for(const RemoteParameterGroup& g: proto->remoteParameters(node.addr)) {
+                if(g.name != group) continue;
+                for(const RemoteParameter& p: g.parameters) if(p.name == name) return &p;
+            }
+            return nullptr;
+        };
+        if(findCached() == nullptr && !proto->retrieveParameters(node)) {
+            stream->printf("Retrieving parameters from %s failed.\n", std::string(node.name).c_str());
+            return RES_SUBSYS_COMM_ERROR;
+        }
+        const RemoteParameter* p = findCached();
+        if(p == nullptr) {
+            stream->printf("%s has no parameter %s.%s -- try \"params query\".\n", std::string(node.name).c_str(),
+                           group.c_str(), name.c_str());
+            return RES_PARAM_NO_SUCH_PARAMETER;
+        }
+        if(p->readOnly) {
+            stream->printf("%s.%s is read-only.\n", group.c_str(), name.c_str());
+            return RES_PARAM_INVALID_VALUE;
+        }
+
+        // strings may contain spaces: take the rest of the line
+        std::string value = words[6].c_str();
+        for(size_t i=7; i<words.size(); i++) value += std::string(" ") + words[i].c_str();
+
+        bool ok;
+        if(p->type == bb::rmt::Parameter::TYPE_STRING) {
+            ok = proto->setRemoteStringParameter(node, group, name, value);
+        } else {
+            double v;
+            if(p->type == bb::rmt::Parameter::TYPE_BOOL && (value == "true" || value == "yes" || value == "on")) v = 1;
+            else if(p->type == bb::rmt::Parameter::TYPE_BOOL && (value == "false" || value == "no" || value == "off")) v = 0;
+            else {
+                char* end = nullptr;
+                v = strtod(value.c_str(), &end);
+                if(end == value.c_str() || *end != '\0') {
+                    stream->printf("\"%s\" is not a number.\n", value.c_str());
+                    return RES_PARAM_INVALID_VALUE;
+                }
+            }
+            ok = proto->setRemoteParameter(node, group, name, v);
+        }
+        if(!ok) {
+            stream->printf("Setting %s.%s on %s failed (out of bounds, not reachable, or we're not paired as configurator).\n",
+                           group.c_str(), name.c_str(), std::string(node.name).c_str());
+            return RES_PARAM_INVALID_VALUE;
+        }
+
+        // read back what the node has now
+        if(proto->retrieveParameterValues(node) && (p = findCached()) != nullptr) printRemoteParameter(*p, stream);
+        stream->printf("Not saved on %s yet -- \"params rsave %s %s\" to keep it.\n", std::string(node.name).c_str(),
+                       words[2].c_str(), words[3].c_str());
+        return RES_OK;
+    }
+
+    stream->printf("Unknown params command \"%s\" (list, set, save, load, query, rset, rsave).\n", words[1].c_str());
+    return RES_CMD_UNKNOWN_COMMAND;
 }

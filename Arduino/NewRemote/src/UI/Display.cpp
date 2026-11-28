@@ -4,6 +4,10 @@
 #include "UI/Display.h"
 #include "Input.h"
 #include "RDSerialInterface.h"
+#include <BBRParameters.h>
+
+using namespace bb;
+using namespace bb::rmt;
 
 #define BINARY
 
@@ -35,8 +39,12 @@ Result Display::initialize() {
   setLED(LED_COMM, 0, 0, 0);
   setLED(LED_STATUS, 150, 150, 150);
 
+  ParameterRegistry::global().group("display").add("ledBrightness", ledBrightness_).onChange([this](bb::rmt::Parameter& p, bb::rmt::Parameter::Source s) { this->setLEDBrightness(p.asInt()); });
+
   pinMode(LED_BUILTIN, OUTPUT);
   digitalWrite(LED_BUILTIN, isLeftRemote ? HIGH : LOW);
+
+
   return Subsystem::initialize();
 }
 

@@ -207,6 +207,10 @@ bool Input::begin(const Pins& pins) {
   if(!imuOK()) bb::printf("Error: Could not initialize IMU\n");
   if(!mcpOK()) bb::printf("Error: Could not initialize MCP\n");
 
+  // Parameter names: at most 17 characters (MAX_PARAM_NAME_LEN), longer ones are rejected.
+  ParameterRegistry::global().group("input").add("joyDeadband", deadbandPercent_).range(0, 15).help("Joystick deadband in percent").onChange([this](Parameter& p, Parameter::Source s) { this->setDeadbandPercent(p.asInt()); });
+
+
   return imuOK() && mcpOK();
 }
 

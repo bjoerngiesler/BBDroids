@@ -42,17 +42,19 @@ public:
     //! to Input, and store it. For buttons 1..4 and Joy.
     bool setButtonFunction(Input::Button btn, Input::ButtonMode mode, bool incrementalRot);
 
-    virtual void parameterChangedCallback(const String& name);
 
 protected:
-    //! Button functions, exposed as parameters btn1_mode..btn4_mode, btnjoy_mode (0 = immediate, 1 = toggle) and
-    //! incr_rot_btn (Input::Button: 0..3 = Button 1..4, 4 = Joy, 8 = none). Stored with "store" or from the UI.
+    //! Button functions, exposed in the parameter group "remote" as btn1Mode..btn4Mode, btnjoyMode
+    //! (0 = immediate, 1 = toggle) and incrRotBtn (Input::Button: 0..3 = Button 1..4, 4 = Joy, 8 = none).
+    //! Saved with "rss params save" or by the Button Mode dialog.
     struct ButtonParams {
         unsigned int mode[5] = {0, 0, 0, 0, 0};    // index = Input::Button 0..4
         unsigned int incrRotBtn = Input::BUTTON_3;
     } buttonParams_;
-    static bb::ConfigStorage::HANDLE buttonParamsHandle_;
-    void setupButtonParams();
+    Result handleParamsCommand(const std::vector<String>& words, ConsoleStream* stream);
+    static bool findPairedNode(Protocol* proto, const std::string& nameOrAddr, NodeDescription& node);
+    static int paramRead(const std::string& key, void* data, size_t maxSize);
+    static bool paramWrite(const std::string& key, const void* data, size_t size);
     void applyButtonParams();
 
     Protocol *current_, *interremote_;
