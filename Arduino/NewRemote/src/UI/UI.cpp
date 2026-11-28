@@ -1,4 +1,8 @@
 #include "UI/UI.h"
+
+static const uint8_t BATTERY_W = 44;   // top bar: "100%" + battery symbol
+#include "UI/Icons.h"
+#include <algorithm>
 #include "Todo/RRemote.h"
 #include "RemoteSubsys.h"
 
@@ -10,10 +14,10 @@ UI::UI() {
 
     remoteVisL_ = make_shared<RemoteVisWidget>();
     remoteVisL_->setRepresentsLeftRemote(true);
-    remoteVisL_->setName("Left Remote");
+    remoteVisL_->setName("Left");
     remoteVisR_ = make_shared<RemoteVisWidget>();
     remoteVisR_->setRepresentsLeftRemote(false);
-    remoteVisR_->setName("Right Remote");
+    remoteVisR_->setName("Right");
 
     droidVis_ = make_shared<DroidVisWidget>();
     droidVis_->setName("Droid");
@@ -24,16 +28,28 @@ UI::UI() {
     mainVis_->addWidget(droidVis_);
     //mainVis_->showFirst();
 
+    // Top bar: title on the left (scrolls if too long), battery on the right. Both draw their part of the
+    // accent separator line below.
+    const Theme& theme = Theme::current();
+    battery_ = make_shared<BatteryWidget>();
+    battery_->setSize(BATTERY_W, Display::CHAR_HEIGHT);
+    battery_->setPosition(Display::DISPLAY_WIDTH - BATTERY_W, 0);
+    battery_->setFrameColor(theme.accent);
+
     topLabel_ = make_shared<Label>();
-    topLabel_->setSize(Display::DISPLAY_WIDTH, Display::CHAR_HEIGHT);
+    topLabel_->setSize(Display::DISPLAY_WIDTH - BATTERY_W, Display::CHAR_HEIGHT);
     topLabel_->setPosition(0, 0);
     topLabel_->setFrameType(Label::FRAME_BOTTOM);
+    topLabel_->setFrameColor(theme.accent);
+    topLabel_->setJustification(Label::LEFT_JUSTIFIED, Label::VER_CENTERED);
+    topLabel_->setClipsText();
     topLabel_->setTitle("Top Label");
 
     lockedLabel_ = make_shared<Label>();
-    lockedLabel_->setSize(Display::DISPLAY_WIDTH, Display::CHAR_HEIGHT);
+    lockedLabel_->setSize(Display::DISPLAY_WIDTH - BATTERY_W, Display::CHAR_HEIGHT);
     lockedLabel_->setPosition(0, 0);
     lockedLabel_->setFrameType(Label::FRAME_BOTTOM);
+    lockedLabel_->setFrameColor(theme.accent);
     lockedLabel_->setBackgroundColor(Display::DARKBLUE);
     lockedLabel_->setTitle("LOCKED");
   
@@ -42,21 +58,24 @@ UI::UI() {
     bottomLabel_->setPosition(0, Display::DISPLAY_HEIGHT-Display::CHAR_HEIGHT-3);
     bottomLabel_->setJustification(Label::LEFT_JUSTIFIED, Label::BOTTOM_JUSTIFIED);
     bottomLabel_->setFrameType(Label::FRAME_TOP);
+    bottomLabel_->setFrameColor(theme.accent);
     bottomLabel_->setTitle("");
   
-    leftSeqnum_ = make_shared<SeqnumWidget>();
-    leftSeqnum_->setSize(23, 8);
-    leftSeqnum_->setPosition(1, Display::DISPLAY_HEIGHT-Display::CHAR_HEIGHT);
-    leftSeqnum_->setFrameColor(Display::LIGHTBLUE2);
-    leftSeqnum_->setChar('L');
-    rightSeqnum_ = make_shared<SeqnumWidget>();
-    rightSeqnum_->setSize(23, 8);
-    rightSeqnum_->setPosition(leftSeqnum_->x()+leftSeqnum_->width()+4, leftSeqnum_->y());
-    rightSeqnum_->setChar('R');
-    droidSeqnum_ = make_shared<SeqnumWidget>();
-    droidSeqnum_->setSize(23, 8);
-    droidSeqnum_->setPosition(rightSeqnum_->x()+rightSeqnum_->width()+4, leftSeqnum_->y());
-    droidSeqnum_->setChar('D');
+    // Bottom bar: current protocol, then link quality for the other remote and the droid.
+    // (No bar for our own link -- if that's dead, we have bigger problems.)
+    protocolIcon_ = make_shared<ProtocolIconWidget>();
+    protocolIcon_->setSize(25, 11);
+    protocolIcon_->setPosition(2, Display::DISPLAY_HEIGHT - 12);
+    rightSignal_ = make_shared<SignalWidget>();
+    droidSignal_ = make_shared<SignalWidget>();
+    int sx = 29;
+    for(auto& sig: {rightSignal_, droidSignal_}) {
+        sig->setSize(25, 12);
+        sig->setPosition(sx, Display::DISPLAY_HEIGHT - 12);
+        sx += 27;
+    }
+    rightSignal_->setChar('R');
+    droidSignal_->setChar('D');
   
     valueDialog_ = make_shared<Dialog>();
     valueDialog_->setTitle("Hi! :-)");
@@ -65,6 +84,8 @@ UI::UI() {
 
     mixCurveDialog_ = make_shared<MixCurveDialog>();
     mixDiagram_ = make_shared<MixDiagramWidget>();
+    confirmDialog_ = make_shared<ConfirmDialog>();
+    buttonModeDialog_ = make_shared<ButtonModeDialog>();
 }
 
 void UI::start() {
@@ -74,9 +95,9 @@ void UI::start() {
     delay(10);
     if(mainWidget_ != nullptr)
         mainWidget_->setNeedsFullRedraw();
-    leftSeqnum_->setNeedsFullRedraw();
-    droidSeqnum_->setNeedsFullRedraw();
-    rightSeqnum_->setNeedsFullRedraw();
+    protocolIcon_->setNeedsFullRedraw();
+    droidSignal_->setNeedsFullRedraw();
+    rightSignal_->setNeedsFullRedraw();
     topLabel_->setNeedsFullRedraw();
     bottomLabel_->setNeedsFullRedraw();
 }
@@ -98,16 +119,119 @@ void UI::setMainWidget(Widget* widget) {
     setTopTitle(mainWidget_->name());
 }
 
-void UI::populateConfigMenu(Menu* menu) {
+// Header for the Protocols menu: <current name>/<type>
+static String protocolsHeader(Protocol* p) {
+    if(p == nullptr) return "None";
+    String name = p->storageName().empty() ? String("-") : String(p->storageName().c_str());
+    return name + "/" + char(p->protocolType());
+}
+
+void UI::populateRemoteConfigMenu(Menu* menu) {
+    menu->clear();
+    menu->setName("Remote Config");
+    menu->addEntry("LED Brightness...", [this](Widget*) { showMessage("Not implemented yet", 2000); });
+    menu->addEntry("Joystick Deadband...", [this](Widget*) { showJoyDeadbandDialog(); });
+    menu->addEntry("Send Repeats...", [this](Widget*) { showSendRepeatsDialog(); });
+}
+
+void UI::populateVariablesMenu(Menu* menu) {
+    menu->clear();
+    menu->setName("Variables");
+    Protocol* current = RemoteSubsys::inst.currentProtocol();
+    if(current == nullptr) return;
+    for(auto& n: current->pairedNodes()) {
+        if(!n.isReceiver) continue;
+        menu->addSubmenu(String(n.name), [](Menu* m) {
+            m->clear();
+            // Not implemented yet: the receiver's variables.
+            m->addEntry("Not implemented yet", [](Widget*) {});
+        });
+    }
+}
+
+// Per node: Unpair... (from every protocol the node is paired in, after asking).
+void UI::populateNodeMenu(Menu* menu, const NodeDescription& n) {
+    menu->clear();
+    menu->setName(String(n.name));
+    menu->addEntry("Unpair...", [this, menu, n](Widget*) {
+        showConfirmDialog(String("Unpair ") + String(n.name) + "?", "Yes", "No", [this, menu, n](bool yes) {
+            if(!yes) return;
+            bool ok = false;
+            for(Protocol* p: {RemoteSubsys::inst.currentProtocol(), RemoteSubsys::inst.interremoteProtocol()}) {
+                if(p != nullptr && p->isPaired(n.addr) && p->unpairFrom(n)) ok = true;
+            }
+            if(!ok) { showMessage("Unpairing failed", 2000, Display::LIGHTRED1); return; }
+            if(RemoteSubsys::inst.store() == false || ProtocolFactory::commit() == false) {
+                showMessage("Storing failed", 2000, Display::LIGHTRED1);
+            } else {
+                showMessage("Unpaired", 2000, Display::LIGHTGREEN1);
+            }
+            menu->back();   // repopulates the network menu without this node
+        });
+    });
+}
+
+// All paired nodes of the current and the interremote protocol, without duplicates,
+// receivers first, then transmitters, then configurators.
+void UI::populateNetworkMenu(Menu* menu) {
+    menu->clear();
+    menu->setName("Network");
+
+    std::vector<NodeDescription> nodes;
+    for(Protocol* p: {RemoteSubsys::inst.currentProtocol(), RemoteSubsys::inst.interremoteProtocol()}) {
+        if(p == nullptr) continue;
+        for(auto& n: p->pairedNodes()) {
+            bool dup = false;
+            for(auto& o: nodes) if(o.addr == n.addr) { dup = true; break; }
+            if(!dup) nodes.push_back(n);
+        }
+    }
+    auto rank = [](const NodeDescription& n) { return n.isReceiver ? 0 : n.isTransmitter ? 1 : n.isConfigurator ? 2 : 3; };
+    std::stable_sort(nodes.begin(), nodes.end(), [rank](const NodeDescription& a, const NodeDescription& b) { return rank(a) < rank(b); });
+
+    for(auto& n: nodes) {
+        String kind = n.isReceiver ? "R" : n.isTransmitter ? "T" : n.isConfigurator ? "C" : "?";
+        menu->addSubmenu(kind + " " + String(n.name), [n](Menu* m) { UI::ui.populateNodeMenu(m, n); });
+    }
+
+    menu->addSubmenu("Pair remote...", [](Menu* m){ UI::ui.populatePairRemoteMenu(m); });
+    menu->addSubmenu("Pair droid...", [](Menu* m){ UI::ui.populatePairDroidMenu(m); });
+}
+
+void UI::populateButtonModeMenu(Menu* menu) {
+    menu->clear();
+    menu->setName("Button Mode");
+
+    // Function buttons; the icon shows each one's mode and whether it does incremental rotation.
+    // Stored as RemoteSubsys parameters (btnN_mode, incr_rot_btn).
+    static const struct { Input::Button btn; const char* name; } BUTTONS[] = {
+        {Input::BUTTON_1, "Button 1"}, {Input::BUTTON_2, "Button 2"}, {Input::BUTTON_3, "Button 3"},
+        {Input::BUTTON_4, "Button 4"}, {Input::BUTTON_JOY, "Joy Btn"},
+    };
+    for(auto& b: BUTTONS) {
+        Input::Button btn = b.btn;
+        String name = b.name;
+        bool toggle = Input::inst.buttonMode(btn) == Input::BUTTON_MODE_TOGGLE;
+        bool incRot = Input::inst.incrementalRot() == btn;
+        menu->addEntry(name, [this, menu, btn, name](Widget*) {
+            buttonModeDialog_->setup(name, Input::inst.incrementalRot() == btn, Input::inst.buttonMode(btn));
+            buttonModeDialog_->setOKCallback([this, menu, btn](bool incRot, Input::ButtonMode mode) {
+                // At most one button does incremental rotation: checking it here moves it from any other button.
+                if(RemoteSubsys::inst.setButtonFunction(btn, mode, incRot) == false) {
+                    showMessage("Storing failed", 2000, Display::LIGHTRED1);
+                }
+                menu->enter();   // repopulate, so the icons are current
+            });
+            showDialog(buttonModeDialog_.get());
+        }, false, Icons::buttonIcon(toggle, incRot));
+    }
+}
+
+void UI::populateProtocolsMenu(Menu* menu) {
     menu->clear();
     Protocol* current = RemoteSubsys::inst.currentProtocol();
-    if(current == nullptr) {
-        menu->setName(String("Cur:None ") + char(current->protocolType()));
-    } else if(current->storageName().empty()) {
-        menu->setName(String("Cur:- ") + char(current->protocolType()));
-    } else {
-        menu->setName(String("Cur:") + String(current->storageName().c_str()) + " " + char(current->protocolType()));
-    }
+    menu->setName(protocolsHeader(current));
+    if(current == nullptr) return;
 
     menu->addEntry("Info...", [this](Widget*){
         char buf[255];
@@ -118,7 +242,7 @@ void UI::populateConfigMenu(Menu* menu) {
         for(auto& n: current->pairedNodes()) {
             if(n.isReceiver) cpR++;
             if(n.isConfigurator) cpC++;
-            if(n.isTransmitter) cpC++;
+            if(n.isTransmitter) cpT++;
         }
         ipR = ipC = ipT = 0;
         for(auto& n: inter->pairedNodes()) {
@@ -146,10 +270,24 @@ void UI::populateConfigMenu(Menu* menu) {
         }
         showMessage(buf, 5000);
     });
-    shared_ptr<Menu> pairRemoteMenu = menu->addSubmenu("Pair remote...", [](Menu* m){ UI::ui.populatePairRemoteMenu(m); });
-    shared_ptr<Menu> pairDroidMenu = menu->addSubmenu("Pair droid...", [](Menu* m){ UI::ui.populatePairDroidMenu(m); });
 
-    menu->addEntry("Save current", [this, current](Widget*){bb::printf("Save config");
+    std::vector<std::string> names = ProtocolFactory::storedProtocolNames();
+    shared_ptr<Menu> loadMenu = menu->addSubmenu("Load...");
+    for(auto& n: names) {
+        if(n != current->storageName()) // can't load current
+            loadMenu->addEntry(String(n.c_str()), [menu,n,current](Widget*){
+                bb::printf("Load config %s\n", n.c_str());
+                UI::ui.showMessage(String("Loading ") + n.c_str() + "...");
+                if(RemoteSubsys::inst.loadCurrent(n) == false) {
+                    UI::ui.showMessage("Loading failed", 2000, Display::LIGHTRED1);
+                    return;
+                }
+                Protocol *c = RemoteSubsys::inst.currentProtocol();
+                menu->setName(protocolsHeader(c));
+            }, true);
+    }
+
+    menu->addEntry("Save...", [this, current](Widget*){bb::printf("Save config");
         valueDialog_->setTitle("Save as...");
         valueDialog_->setValue(current->storageName().c_str());
         valueDialog_->setMaxLen(10);
@@ -164,7 +302,7 @@ void UI::populateConfigMenu(Menu* menu) {
         Protocol *p = RemoteSubsys::inst.createProtocol(ProtocolType::MONACO_XBEE);
         if(p != nullptr) {
             UI::ui.showMessage("Created Monaco/XBee protocol", 2000, Display::LIGHTGREEN1);
-            menu->setName(String("Cur:") + String(p->storageName().c_str()) + " " + char(p->protocolType()));
+            menu->setName(protocolsHeader(p));
         } else {
             UI::ui.showMessage("Failed to create Monaco/XBee protocol", 2000, Display::LIGHTRED1);
         }
@@ -174,7 +312,7 @@ void UI::populateConfigMenu(Menu* menu) {
         Protocol *p = RemoteSubsys::inst.createProtocol(ProtocolType::MONACO_ESPNOW);
         if(p != nullptr) {
             UI::ui.showMessage("Created Monaco/ESPNow protocol", 2000, Display::LIGHTGREEN1);
-            menu->setName(String("Cur:") + String(p->storageName().c_str()) + " " + char(p->protocolType()));
+            menu->setName(protocolsHeader(p));
         } else {
             UI::ui.showMessage("Failed to create Monaco/ESPNow protocol", 2000, Display::LIGHTRED1);
         }
@@ -184,7 +322,7 @@ void UI::populateConfigMenu(Menu* menu) {
         Protocol *p = RemoteSubsys::inst.createProtocol(ProtocolType::MONACO_UDP);
         if(p != nullptr) {
             UI::ui.showMessage("Created Monaco/UDP protocol", 2000, Display::LIGHTGREEN1);
-            menu->setName(String("Cur:") + String(p->storageName().c_str()) + " " + char(p->protocolType()));
+            menu->setName(protocolsHeader(p));
         } else {
             UI::ui.showMessage("Failed to create Monaco/UDP protocol", 2000, Display::LIGHTRED1);
         }
@@ -193,7 +331,7 @@ void UI::populateConfigMenu(Menu* menu) {
         Protocol *p = RemoteSubsys::inst.createProtocol(ProtocolType::DROIDDEPOT_BLE);
         if(p != nullptr) {
             UI::ui.showMessage("Created DroidDepot protocol", 2000, Display::LIGHTGREEN1);
-            menu->setName(String("Cur:") + String(p->storageName().c_str()) + " " + char(p->protocolType()));
+            menu->setName(protocolsHeader(p));
         } else {
             UI::ui.showMessage("Failed to create DroidDepot protocol", 2000, Display::LIGHTRED1);
         }
@@ -202,27 +340,11 @@ void UI::populateConfigMenu(Menu* menu) {
         Protocol *p = RemoteSubsys::inst.createProtocol(ProtocolType::SPHERO_BLE);
         if(p != nullptr) {
             UI::ui.showMessage("Created Sphero protocol", 2000, Display::LIGHTGREEN1);
-            menu->setName(String("Cur:") + String(p->storageName().c_str()) + " " + char(p->protocolType()));
+            menu->setName(protocolsHeader(p));
         } else {
             UI::ui.showMessage("Failed to create Sphero protocol", 2000, Display::LIGHTRED1);
         }
     }, true);
-
-    std::vector<std::string> names = ProtocolFactory::storedProtocolNames();
-    shared_ptr<Menu> loadMenu = menu->addSubmenu("Load...");
-    for(auto& n: names) {
-        if(n != current->storageName()) // can't load current
-            loadMenu->addEntry(String(n.c_str()), [menu,n,current](Widget*){
-                bb::printf("Load config %s\n", n.c_str());
-                UI::ui.showMessage(String("Loading ") + n.c_str() + "...");
-                if(RemoteSubsys::inst.loadCurrent(n) == false) {
-                    UI::ui.showMessage("Loading failed", 2000, Display::LIGHTRED1);
-                    return;
-                }
-                Protocol *c = RemoteSubsys::inst.currentProtocol();
-                menu->setName(String("Cur:") + String(n.c_str()) + " "+ char(c->protocolType()));
-            }, true);
-    }
 
     shared_ptr<Menu> deleteMenu = menu->addSubmenu("Delete...");
     for(auto& n: names) {
@@ -241,6 +363,7 @@ void UI::populateConfigMenu(Menu* menu) {
                 UI::ui.showMessage("Deleted", 2000, Display::LIGHTGREEN1);
             }, true);
     }
+
 }
 
   
@@ -318,6 +441,7 @@ void UI::populatePairRemoteMenu(Menu* menu) {
 
 void UI::populateMappingMenu(Menu* menu) {
     menu->clear();
+    menu->setName("Map/Mix");
     Protocol* current = RemoteSubsys::inst.currentProtocol();
     if(current == nullptr) return;
 
@@ -326,6 +450,7 @@ void UI::populateMappingMenu(Menu* menu) {
             std::shared_ptr<Menu> s = menu->addSubmenu(String(n.name), [n](Menu* m){ UI::ui.populateMappingMenu(m, n); });
         }
     }
+    menu->addSubmenu("Button Mode...", [](Menu* m){ UI::ui.populateButtonModeMenu(m); });
 }
 
 void UI::populateMappingMenu(Menu* menu, const NodeDescription& n) {
@@ -381,13 +506,11 @@ void UI::populateMenus() {
     mainMenu_ = make_shared<Menu>();
     mainMenu_->setName("Main Menu");
 
-    shared_ptr<Menu> m;
-    Protocol* current = RemoteSubsys::inst.currentProtocol();
-    if(current != nullptr) {
-        m = mainMenu_->addSubmenu("Mapping...", [this](Menu* m) { populateMappingMenu(m); });
-    }
-    
-    m = mainMenu_->addSubmenu("Config...", [this](Menu* menu){ populateConfigMenu(menu); });
+    mainMenu_->addSubmenu("Remote Config...", [this](Menu* m) { populateRemoteConfigMenu(m); }, nullptr, &Icons::REMOTE_CONFIG);
+    mainMenu_->addSubmenu("Mapping/Mixing...", [this](Menu* m) { populateMappingMenu(m); }, nullptr, &Icons::MIX);
+    mainMenu_->addSubmenu("Variables...", [this](Menu* m) { populateVariablesMenu(m); }, nullptr, &Icons::VARIABLES);
+    mainMenu_->addSubmenu("Node Network...", [this](Menu* m) { populateNetworkMenu(m); }, nullptr, &Icons::NETWORK);
+    mainMenu_->addSubmenu("Protocols...", [this](Menu* m) { populateProtocolsMenu(m); }, nullptr, &Icons::PROTOCOLS);
 
 #if 0
     mainMenu_.setName("Main Menu");
@@ -474,15 +597,33 @@ void UI::populateMenus() {
 }
 
 void UI::drawGUI() {
+    // The display link has no flow control while display replies aren't read (see Display::text()), so
+    // commands can get lost in bursts. Parts that are only drawn on change would then stay missing; repaint
+    // them every BAR_REFRESH_MS so a lost command repairs itself.
+    static const unsigned long BAR_REFRESH_MS = 2000;
+    if(millis() - lastBarRefreshMs_ > BAR_REFRESH_MS) {
+        lastBarRefreshMs_ = millis();
+        topLabel_->setNeedsFullRedraw();
+        lockedLabel_->setNeedsFullRedraw();
+        battery_->setNeedsFullRedraw();
+        bottomLabel_->setNeedsFullRedraw();
+        protocolIcon_->setNeedsFullRedraw();
+        rightSignal_->setNeedsFullRedraw();
+        droidSignal_->setNeedsFullRedraw();
+    }
+
     if(Input::inst.faceButtonsLocked()) {
         lockedLabel_->draw();
     } else {
         topLabel_->draw();
     }
+    battery_->setLevel(Input::inst.battery);
+    battery_->draw();
     bottomLabel_->draw();
-    leftSeqnum_->draw();
-    rightSeqnum_->draw();
-    droidSeqnum_->draw();
+    if(RemoteSubsys::inst.currentProtocol() != nullptr) protocolIcon_->setType(RemoteSubsys::inst.currentProtocol()->protocolType());
+    protocolIcon_->draw();
+    rightSignal_->draw();
+    droidSignal_->draw();
     if(dialog_ != nullptr) dialog_->draw();
     else if(mainWidget_ != NULL) mainWidget_->draw();
     needsScreensaverRedraw_ = true;
@@ -492,10 +633,11 @@ void UI::drawScreensaver() {
     if(needsScreensaverRedraw_) {
         Display::display.rect(0, 0, Display::DISPLAY_WIDTH, Display::DISPLAY_HEIGHT, Display::BLACK, true);
         topLabel_->setNeedsFullRedraw();
+        battery_->setNeedsFullRedraw();
         bottomLabel_->setNeedsFullRedraw();
-        leftSeqnum_->setNeedsFullRedraw();
-        rightSeqnum_->setNeedsFullRedraw();
-        droidSeqnum_->setNeedsFullRedraw();
+        protocolIcon_->setNeedsFullRedraw();
+        rightSignal_->setNeedsFullRedraw();
+        droidSignal_->setNeedsFullRedraw();
         if(dialog_ != nullptr) dialog_->setNeedsFullRedraw();
         if(mainWidget_ != nullptr) mainWidget_->setNeedsFullRedraw();
         needsScreensaverRedraw_ = false;
@@ -556,9 +698,20 @@ void UI::showMessage(const String& msg, unsigned int delayms, uint8_t color) {
     message_->setFrameColor(color);
     message_->draw();
     if(delayms != 0) delay(delayms);
-    if(mainWidget_ != nullptr) {
-        mainWidget_->setNeedsFullRedraw();
-    }
+    // Long messages grow beyond the main area and cover the top and bottom bars.
+    setNeedsFullRedrawAll();
+}
+
+void UI::setNeedsFullRedrawAll() {
+    topLabel_->setNeedsFullRedraw();
+    battery_->setNeedsFullRedraw();
+    lockedLabel_->setNeedsFullRedraw();
+    bottomLabel_->setNeedsFullRedraw();
+    protocolIcon_->setNeedsFullRedraw();
+    rightSignal_->setNeedsFullRedraw();
+    droidSignal_->setNeedsFullRedraw();
+    if(dialog_ != nullptr) dialog_->setNeedsFullRedraw();
+    if(mainWidget_ != nullptr) mainWidget_->setNeedsFullRedraw();
 }
   
 void UI::showDialog(Widget* dialog) {
@@ -576,12 +729,17 @@ void UI::showMixCurveDialog(const Interpolator& inter, std::function<void(const 
     showDialog(mixCurveDialog_.get());
 }
 
+void UI::showConfirmDialog(const String& question, const String& yes, const String& no, std::function<void(bool)> cb) {
+    confirmDialog_->setQuestion(question);
+    confirmDialog_->setAnswers(yes, no);
+    confirmDialog_->setCallback(cb);
+    showDialog(confirmDialog_.get());
+}
+
 void UI::hideDialog() {
     dialog_ = nullptr;
-    if(mainWidget_ != nullptr) {
-        mainWidget_->setNeedsFullRedraw();
-        mainWidget_->takeInputFocus();
-    }
+    setNeedsFullRedrawAll();
+    if(mainWidget_ != nullptr) mainWidget_->takeInputFocus();
 }
   
 void UI::showLEDBrightnessDialog() {
@@ -649,55 +807,39 @@ void UI::hideCalibration(PacketSource source) {
 
 void UI::setSeqnumState(bb::PacketSource source, bool active) {
     switch(source) {
-    case PACKET_SOURCE_DROID:
-        if(active) droidSeqnum_->setFrameColor(Display::LIGHTBLUE2);
-        else droidSeqnum_->setFrameColor(Display::LIGHTGREY);
-        break;
-    case PACKET_SOURCE_LEFT_REMOTE:
-        if(active) leftSeqnum_->setFrameColor(Display::LIGHTBLUE2);
-        else leftSeqnum_->setFrameColor(Display::LIGHTGREY);
-        break;
+    case PACKET_SOURCE_DROID: droidSignal_->setActive(active); break;
+    case PACKET_SOURCE_LEFT_REMOTE: break;   // no bar for our own link
     case PACKET_SOURCE_RIGHT_REMOTE:
-    default:
-        if(active) rightSeqnum_->setFrameColor(Display::LIGHTBLUE2);
-        else rightSeqnum_->setFrameColor(Display::LIGHTGREY);
-        break;
+    default: rightSignal_->setActive(active); break;
     }
 }
-  
+
 void UI::setNoComm(bb::PacketSource source, bool nocomm) {
     switch(source) {
         case PACKET_SOURCE_DROID:
-            droidSeqnum_->setNoComm(nocomm);
+            if(nocomm) droidSignal_->setNoComm();
             droidVis_->reset();
             break;
         case PACKET_SOURCE_LEFT_REMOTE:
-            leftSeqnum_->setNoComm(nocomm);
             break;
         case PACKET_SOURCE_RIGHT_REMOTE:
         default:
-            rightSeqnum_->setNoComm(nocomm);
+            if(nocomm) rightSignal_->setNoComm();
             break;
-        }    
+        }
 }
 
 void UI::updateLeftSeqnum(uint8_t seqnum) {
-    leftSeqnum_->setSquareColor(seqnum%8, Display::GREEN);
-    leftSeqnum_->setSquareColor((seqnum+1)%8, leftSeqnum_->backgroundColor());
-    leftSeqnum_->setNoComm(false);
+    // No bar for our own link any more; the bottom bar shows the protocol instead.
 }
 
 void UI::updateRightSeqnum(uint8_t seqnum) {
-    rightSeqnum_->setSquareColor(seqnum%8, Display::GREEN);
-    rightSeqnum_->setSquareColor((seqnum+1)%8, leftSeqnum_->backgroundColor());
-    rightSeqnum_->setNoComm(false);
-
     unsigned long diff = WRAPPEDDIFF(seqnum, lastRightSeqnum_, 8);
     if(diff>1) {
         Console::console.printfBroadcast("Seqnum expected: %d, received: %d, missed %d\n", lastRightSeqnum_+1, seqnum, diff-1);
-        for(int i=1; i<diff; i++) rightSeqnum_->setSquareColor(lastRightSeqnum_+i, Display::RED);
     }
     lastRightSeqnum_ = seqnum;
+    rightSignal_->packetReceived(seqnum, 8);
 }
 
 
@@ -706,9 +848,7 @@ void UI::visualizeFromTelemetry(Protocol* proto, const NodeAddr& addr, uint8_t s
 
     bb::printf("Got telemetry from %s\n", addr.toString().c_str());
 
-    droidSeqnum_->setSquareColor(seqnum%8, Display::GREEN);
-    droidSeqnum_->setSquareColor((seqnum+1)%8, rightSeqnum_->backgroundColor());
-    droidSeqnum_->setNoComm(false);
+    droidSignal_->packetReceived(seqnum, 8);
 
     expected = (lastDroidSeqnum_+1)%8;
     if(seqnum != expected) {
@@ -716,8 +856,7 @@ void UI::visualizeFromTelemetry(Protocol* proto, const NodeAddr& addr, uint8_t s
         if(expected < seqnum) missed = seqnum - expected;
         else missed = 8 + (seqnum - expected);
         Console::console.printfBroadcast("Seqnum expected: %d, received: %d, missed %d\n", expected, seqnum, missed);
-        for(int i=1; i<missed; i++) droidSeqnum_->setSquareColor(lastRightSeqnum_+i, Display::RED);
-        }
+    }
     
     lastDroidSeqnum_ = seqnum;
 

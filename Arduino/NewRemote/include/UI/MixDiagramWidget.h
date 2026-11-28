@@ -19,7 +19,7 @@ using namespace bb::rmt;
 //! - Mix: cycle None ("=") -> Add ("+") -> Mult ("x").
 //! - OK (or long press Confirm anywhere): store the mix, send it to the droid if it mixes
 //!   receiver-side, and go back to the parent menu. Nothing is stored or sent before that.
-//! - Cancel: discard all changes and go back to the parent menu.
+//! - Cancel: discard all changes (after asking, if there are any) and go back to the parent menu.
 class MixDiagramWidget: public Widget {
 public:
     MixDiagramWidget();

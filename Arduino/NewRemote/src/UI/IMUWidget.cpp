@@ -28,6 +28,7 @@ Result IMUWidget::draw() {
     y += y_;
 
     if(needsFullRedraw_) {
+        if(drawsShadow_) drawShadowCircle(x, y, rad);
         Display::display.circle(x, y, rad, bgCol_, true);
         Display::display.circle(x, y, rad, fgCol_, false);
         needsFullRedraw_ = false;

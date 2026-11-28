@@ -19,6 +19,7 @@ Result RoundScaleWidget::draw() {
     y = height_ / 2 + y_;
 
     if(needsFullRedraw_) {
+        if(drawsShadow_) drawShadowCircle(x, y, radius);
         Display::display.circle(x, y, radius, bgCol_, true);
         Display::display.circle(x, y, radius, frameCol_, false);
         needsFullRedraw_ = false;

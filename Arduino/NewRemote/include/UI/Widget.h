@@ -61,6 +61,17 @@ public:
     virtual void setHighlighted(bool yesno=true); 
     virtual bool isHighlighted() { return highlighted_; }
 
+    //! Selected = under the cursor, e.g. in a menu. Independent of highlighted. Labels scroll overlong text while selected.
+    virtual void setSelected(bool yesno=true) { selected_ = yesno; }
+    virtual bool isSelected() { return selected_; }
+
+    //! Height the widget would like in a list (e.g. a menu row). Labels with an icon may want more than one line.
+    virtual uint8_t preferredHeight() { return height_; }
+
+    //! Draw a 1px grey shadow to the bottom right, outside the widget's frame. Widgets that support it draw it
+    //! on full redraw; the parent must clear that area too.
+    virtual void setDrawsShadow(bool yesno=true) { drawsShadow_ = yesno; setNeedsFullRedraw(); }
+
     void setTag(int tag) { tag_ = tag; }
     int tag() { return tag_; }
 
@@ -73,6 +84,13 @@ protected:
     String name_;
     std::function<void(Widget*)> action_;
     bool highlighted_;
+    bool selected_ = false;
+    bool drawsShadow_ = false;
+    static const uint8_t SHADOW_COLOR;
+    //! Shadow for a frame with inclusive corners (x1,y1)-(x2,y2): one line below, one to the right, offset by 1.
+    void drawShadowRect(int x1, int y1, int x2, int y2);
+    //! Shadow for a circle: the same circle offset by (1,1). Draw before the circle's fill.
+    void drawShadowCircle(int x, int y, int r);
     int tag_;
 };
 

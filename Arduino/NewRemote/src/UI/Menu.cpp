@@ -1,5 +1,6 @@
 #include "UI/Menu.h"
 #include "UI/UI.h"
+#include "UI/Icons.h"
 
 Menu::Menu() {
   cursor_ = 0;
@@ -11,12 +12,14 @@ Menu::Menu() {
   setFillsBackground();
 
   backEntry_ = make_shared<Button>();
-  backEntry_->setTitle("<< Back <<");
-  backEntry_->setName("<< Back <<");
+  backEntry_->setTitle("Back");
+  backEntry_->setName("Back");
+  backEntry_->setIcon(&Icons::BACK);
   backEntry_->setAction([this](Widget* w){this->back(w);});
   backEntry_->setBackgroundColor(fgCol_);
   backEntry_->setForegroundColor(bgCol_);
   backEntry_->setPosition(0, (widgets_.size()-top_)*Display::CHAR_HEIGHT + y_);
+  backEntry_->setClipsText();
 
   scrollBar_ = make_shared<PercentageBar>();
   scrollBar_->setName("ScrollBar");
@@ -27,8 +30,9 @@ Menu::Menu() {
   scrollBar_->setForegroundColor(Display::LIGHTGREY);
 }
 
-std::shared_ptr<Button> Menu::addEntry(const String& title, std::function<void(Widget*)> cb, bool backAfterCB) {
+std::shared_ptr<Button> Menu::addEntry(const String& title, std::function<void(Widget*)> cb, bool backAfterCB, const Icon* icon) {
   shared_ptr<Button> entry = make_shared<Button>();
+  entry->setIcon(icon);   // before adding, so the row gets the icon's height
   entry->setName(title);
   entry->setTitle(title);
   if(backAfterCB) {
@@ -40,7 +44,7 @@ std::shared_ptr<Button> Menu::addEntry(const String& title, std::function<void(W
   return entry;
 }
 
-std::shared_ptr<Menu> Menu::addSubmenu(const String& title, std::function<void(Menu*)> enterCB, std::function<void(Menu*)> leaveCB) {
+std::shared_ptr<Menu> Menu::addSubmenu(const String& title, std::function<void(Menu*)> enterCB, std::function<void(Menu*)> leaveCB, const Icon* icon) {
   shared_ptr<Menu> menu = make_shared<Menu>();
   menu->setName(title);
   menu->setParent(this);
@@ -50,6 +54,7 @@ std::shared_ptr<Menu> Menu::addSubmenu(const String& title, std::function<void(M
   entry->setTitle(title);
   entry->setName(title + "MB");
   entry->setMenu(menu);
+  entry->setIcon(icon);
   addEntry(entry);
   return menu;
 }
@@ -63,16 +68,27 @@ void Menu::addEntry(const shared_ptr<Button>& entry) {
     entry->setForegroundColor(col);
     backEntry_->setBackgroundColor(bgCol_);
     backEntry_->setForegroundColor(fgCol_);
+    backEntry_->setSelected(false);
+    entry->setSelected(true);
     cursor_ = 0;
   }
 
-  entry->setSize(width(), Display::CHAR_HEIGHT);
-  entry->setPosition(0, (widgets_.size()-top_)*Display::CHAR_HEIGHT + y_);
   entry->setJustification(Label::LEFT_JUSTIFIED, Label::VER_CENTERED);
+  entry->setClipsText();
 
   addWidget(entry);
+  moveWidgets();
+}
 
-  backEntry_->setPosition(0, (widgets_.size()-top_)*Display::CHAR_HEIGHT + y_);
+Widget* Menu::entry(unsigned int i) {
+  if(i < widgets_.size()) return widgets_[i].get();
+  return backEntry_.get();
+}
+
+int Menu::totalHeight() {
+  int h = 0;
+  for(unsigned int i=0; i<numEntries(); i++) h += entry(i)->preferredHeight();
+  return h;
 }
 
 Result Menu::draw() {
@@ -85,14 +101,15 @@ Result Menu::draw() {
     Display::display.rect(x_, y_, x_+width_, y_+height_, bgCol_, true);
     needsFullRedraw_ = false;
   }
-  unsigned int num = height() / Display::CHAR_HEIGHT;
-
-  for(unsigned int i=top_; i<top_+num && i<=widgets_.size(); i++) {
-    if(i < widgets_.size()) widgets_[i]->draw();
-    else backEntry_->draw();
+  // Entries have different heights; draw those that fit completely, starting at top_.
+  int bottom = y_ + height_;
+  for(unsigned int i=top_; i<numEntries(); i++) {
+    Widget* e = entry(i);
+    if(e->y() + e->height() > bottom) break;
+    e->draw();
   }
 
-  if(widgets_.size()+1 > num) {
+  if(totalHeight() > height_) {
     scrollBar_->draw();
   }
 
@@ -139,16 +156,26 @@ void Menu::setCursor(int cursor) {
     backEntry_->setBackgroundColor(backEntry_->foregroundColor());
     backEntry_->setForegroundColor(col);
   }
+  entry(cursor_)->setSelected(false);
 
-  int num = height_/Display::CHAR_HEIGHT;
-  if(top_ + cursor >= num && cursor > cursor_) {
-    top_ = cursor-num+1;
-    moveWidgets();
-  } else if(top_ > cursor && cursor < cursor_) {
+  // Scroll so the new cursor entry is completely visible.
+  int oldTop = top_;
+  if(cursor < top_) {
     top_ = cursor;
+  } else {
+    while(top_ < cursor) {
+      int h = 0;
+      for(int i=top_; i<=cursor; i++) h += entry(i)->preferredHeight();
+      if(h <= height_) break;
+      top_++;
+    }
+  }
+  if(top_ != oldTop) {
     moveWidgets();
+    setNeedsFullRedraw();
   }
   cursor_ = cursor;
+  entry(cursor_)->setSelected(true);
 
   if(cursor_ < widgets_.size()) {
     uint16_t col = widgets_[cursor_]->backgroundColor();
@@ -179,6 +206,13 @@ void Menu::select() {
 }
 
 void Menu::takeInputFocus() {
+  // We become visible (entered, back from a submenu or dialog): restart the selected entry's scroll animation,
+  // so it waits the initial delay again instead of continuing where it was when we were hidden.
+  if(cursor_ >= 0 && (unsigned)cursor_ < numEntries()) {
+    entry(cursor_)->setSelected(false);
+    entry(cursor_)->setSelected(true);
+  }
+
   Input::inst.clearCallbacks();
   Input::inst.setLeftShortPressCallback([this]{this->up();});
   Input::inst.setRightShortPressCallback([this]{this->down();});
@@ -204,27 +238,25 @@ void Menu::resetCursor() {
 }
 
 void Menu::moveWidgets() {
-  int y = -top_*Display::CHAR_HEIGHT + y_;
-  int num = height_/Display::CHAR_HEIGHT;
+  // Entries above top_ are placed above the menu (and not drawn).
+  int y = y_;
+  for(int i=0; i<top_; i++) y -= entry(i)->preferredHeight();
 
+  int total = totalHeight();
   scrollBar_->setPosition(x_ + width_ - SCROLLBAR_WIDTH, y_);
   scrollBar_->setSize(SCROLLBAR_WIDTH, height_);
-  scrollBar_->setPercentage(float(num) / (widgets_.size()+1));
-  scrollBar_->setStart(float(top_) / (widgets_.size()+1));
+  scrollBar_->setPercentage(total > 0 ? float(height_) / total : 1.0f);
+  scrollBar_->setStart(total > 0 ? float(y_ - y) / total : 0.0f);
 
   int w = width_;
-  if(widgets_.size()+1 > num) {
+  if(total > height_) {
     w = w - SCROLLBAR_WIDTH-2;
   }
-  for(auto& widget: widgets_) {
-      widget->setSize(w, Display::CHAR_HEIGHT);
+  for(unsigned int i=0; i<numEntries(); i++) {
+    Widget* e = entry(i);
+    e->setSize(w, e->preferredHeight());
+    e->setPosition(x_, y);
+    y += e->height();
   }
-  backEntry_->setSize(w, Display::CHAR_HEIGHT);
-
-  for(uint8_t i=0; i<widgets_.size(); i++) {
-    widgets_[i]->setPosition(x_, y);
-    y = y + widgets_[i]->height();
-  }
-  backEntry_->setPosition(x_, y);
 }
 

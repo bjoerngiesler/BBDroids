@@ -43,8 +43,7 @@ void Widget::setSize(uint8_t w, uint8_t h) {
 }
 
 void Widget::centerOnDisplay() {
-    setPosition(Display::MAIN_X + (Display::DISPLAY_WIDTH-width())/2, 
-                Display::MAIN_Y + (Display::DISPLAY_HEIGHT-height())/2);
+    setPosition((Display::DISPLAY_WIDTH-width())/2, (Display::DISPLAY_HEIGHT-height())/2);
 }
 
 void Widget::centerOnMain() {
@@ -123,3 +122,14 @@ void Widget::triggerAction() {
     action_(this);
 }
 
+
+const uint8_t Widget::SHADOW_COLOR = Display::GREY;
+
+void Widget::drawShadowRect(int x1, int y1, int x2, int y2) {
+    Display::display.line(x1+1, y2+1, x2+1, y2+1, SHADOW_COLOR);
+    Display::display.line(x2+1, y1+1, x2+1, y2+1, SHADOW_COLOR);
+}
+
+void Widget::drawShadowCircle(int x, int y, int r) {
+    Display::display.circle(x+1, y+1, r, SHADOW_COLOR, false);
+}

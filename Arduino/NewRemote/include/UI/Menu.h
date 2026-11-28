@@ -22,8 +22,8 @@ class Menu: public MultiWidget {
 public:
   Menu();
 
-  std::shared_ptr<Button> addEntry(const String& title, std::function<void(Widget*)> callback, bool backAfterCB=false);
-  std::shared_ptr<Menu> addSubmenu(const String& title, std::function<void(Menu*)> enterCB=nullptr, std::function<void(Menu*)> leaveCB=nullptr);
+  std::shared_ptr<Button> addEntry(const String& title, std::function<void(Widget*)> callback, bool backAfterCB=false, const Icon* icon=nullptr);
+  std::shared_ptr<Menu> addSubmenu(const String& title, std::function<void(Menu*)> enterCB=nullptr, std::function<void(Menu*)> leaveCB=nullptr, const Icon* icon=nullptr);
 
   virtual Result draw();
   void clear();
@@ -52,6 +52,10 @@ public:
 protected:
   void addEntry(const std::shared_ptr<Button>& entry);
   void moveWidgets();
+  //! Entry i, where i == widgets_.size() is the back entry.
+  Widget* entry(unsigned int i);
+  unsigned int numEntries() { return widgets_.size() + 1; }
+  int totalHeight();
 
   int cursor_;
   int top_;

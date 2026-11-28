@@ -8,6 +8,8 @@
 #include "UI/IMUWidget.h"
 #include "UI/Label.h"
 #include "UI/RoundScaleWidget.h"
+#include "UI/ButtonVisWidget.h"
+#include "UI/Theme.h"
 
 class RemoteVisWidget: public MultiWidget {
 public:
@@ -28,15 +30,18 @@ public:
     void selectPot1();
     void selectPot2();
 
+    //! Apply a color scheme (accent for frames and lines).
+    void setTheme(const Theme& theme);
+
 protected:
     void moveWidgetsAround();
 
     shared_ptr<CrosshairWidget> crosshair_;
     shared_ptr<IMUWidget> imu_;
-    shared_ptr<Label> mainBtns_[4];
-    shared_ptr<Label> topButtons_[3];
-    shared_ptr<Label> batteryState_[4];
-    void showBattery(float battery); // 0..1
+    shared_ptr<ButtonVisWidget> mainBtns_[4];   // index = Input::Button 0..3
+    const Theme* theme_ = &Theme::NEUTRAL;
+    void setIncrementalRotActive(bool active);
+    bool incrRotActive_ = false;
     bool left_;
     uint8_t bodyWidth_, bodyHeight_;
     shared_ptr<RoundScaleWidget> pot1_, pot2_;

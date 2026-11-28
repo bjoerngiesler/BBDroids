@@ -22,6 +22,7 @@ CrosshairWidget::CrosshairWidget():
   
 Result CrosshairWidget::draw() {
     if(needsFullRedraw_) {
+        if(drawsShadow_) drawShadowRect(x_, y_, x_+width_, y_+height_);
         if(fillsBg_)
             Display::display.rect(x_, y_, x_+width_, y_+height_, bgCol_, true);
         if(drawsFrame_)

@@ -15,11 +15,14 @@
 #include "UI/IMUWidget.h"
 #include "UI/RemoteVisWidget.h"
 #include "UI/RotaWidget.h"
-#include "UI/SeqnumWidget.h"
+#include "UI/StatusWidgets.h"
+#include "UI/Theme.h"
 #include "UI/Dialog.h"
 #include "UI/Button.h"
 #include "UI/MixCurveDialog.h"
 #include "UI/MixDiagramWidget.h"
+#include "UI/ConfirmDialog.h"
+#include "UI/ButtonModeDialog.h"
 
 using namespace bb;
 using namespace bb::rmt;
@@ -33,7 +36,12 @@ public:
 
     void setMainWidget(Widget* widget);
 
-    void populateConfigMenu(Menu* menu);
+    void populateRemoteConfigMenu(Menu* menu);
+    void populateNetworkMenu(Menu* menu);
+    void populateProtocolsMenu(Menu* menu);
+    void populateButtonModeMenu(Menu* menu);
+    void populateVariablesMenu(Menu* menu);
+    void populateNodeMenu(Menu* menu, const NodeDescription& n);
     void populatePairDroidMenu(Menu* menu);
     void populatePairRemoteMenu(Menu* menu);
     void populateMappingMenu(Menu* menu);
@@ -55,8 +63,13 @@ public:
 
     void showMessage(const String& str, unsigned int delayms=0, uint8_t color=Display::WHITE);
     void showDialog(Widget* dialog);
+    //! Flag everything on screen (bars, seqnum boxes, dialog, main widget) for a full redraw. Use after drawing
+    //! something that may cover more than the main area, like a long message.
+    void setNeedsFullRedrawAll();
     //! Show the mix curve dialog for inter. onOK is called with the edited curve; Cancel does nothing.
     void showMixCurveDialog(const Interpolator& inter, std::function<void(const Interpolator&)> onOK);
+    //! Ask a yes/no question; cb gets the answer after the dialog has closed.
+    void showConfirmDialog(const String& question, const String& yes, const String& no, std::function<void(bool)> cb);
     void hideDialog();
     
     void showLEDBrightnessDialog();
@@ -91,12 +104,17 @@ protected:
     shared_ptr<Dialog> valueDialog_;
     shared_ptr<MixCurveDialog> mixCurveDialog_;
     shared_ptr<MixDiagramWidget> mixDiagram_;
+    shared_ptr<ConfirmDialog> confirmDialog_;
+    shared_ptr<ButtonModeDialog> buttonModeDialog_;
     
     bool dialogActive_;
     Widget *dialog_;
 
     shared_ptr<Label> topLabel_, bottomLabel_, lockedLabel_;
-    shared_ptr<SeqnumWidget> leftSeqnum_, rightSeqnum_, droidSeqnum_;
+    shared_ptr<ProtocolIconWidget> protocolIcon_;   // bottom bar, first slot
+    shared_ptr<SignalWidget> rightSignal_, droidSignal_;
+    shared_ptr<BatteryWidget> battery_;
+    unsigned long lastBarRefreshMs_ = 0;
     shared_ptr<RotaWidget> mainVis_;
     shared_ptr<RemoteVisWidget> remoteVisL_, remoteVisR_;
     shared_ptr<DroidVisWidget> droidVis_;

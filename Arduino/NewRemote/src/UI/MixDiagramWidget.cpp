@@ -83,7 +83,13 @@ void MixDiagramWidget::confirm() {
         break;
     case CANCEL:
     default:
-        leave();
+        if(memcmp(&mix_, &origMix_, sizeof(AxisMix)) == 0) {
+            leave();
+        } else {
+            UI::ui.showConfirmDialog("Discard changes?", "Yes", "No", [this](bool discard) {
+                if(discard) leave();
+            });
+        }
         break;
     }
 }
