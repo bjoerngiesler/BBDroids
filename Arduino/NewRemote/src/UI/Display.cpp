@@ -124,6 +124,12 @@ uint8_t Display::sendBinCommand(const std::vector<uint8_t>& cmd, int timeout, bo
     return 0;
   }
 
+  // Commands that don't wait still get acknowledged by the display. Drop those stale acks first, so a waiting
+  // command really waits for its own reply (and thereby for the display to catch up).
+  if(waitForResponse) {
+    while(ser_.available()) ser_.read();
+  }
+
   //Console::console.printfBroadcast("Sending... ");
   for(auto byte: cmd) {
     //Console::console.printfBroadcast("%x ", byte);
