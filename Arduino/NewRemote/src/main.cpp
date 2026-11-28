@@ -39,10 +39,14 @@ void setup() {
     pins = leftRemotePins;
   }
 
-  Serial1.setPins(pins.P_D_XBEE_RX, pins.P_D_XBEE_TX);
+  // Start the UARTs with their pins here. Do NOT use setPins() before the first begin(): with Arduino core 3.3.x
+  // that connects TX but not RX, so nothing is ever received (verified with src/diag/uartdiag.cpp). Later
+  // begin(baud) calls without pins (MXBProtocol, Display) keep these pins, because the UART is already running.
+  // Also don't call pinMode() etc. on these pins afterwards -- in core 3.x that detaches them from the UART.
+  Serial1.begin(9600, SERIAL_8N1, pins.P_D_XBEE_RX, pins.P_D_XBEE_TX);
 
   if(isLeftRemote) {
-    Serial2.setPins(pins.P_D_DISPLAY_RX, pins.P_D_DISPLAY_TX);
+    Serial2.begin(921600, SERIAL_8N1, pins.P_D_DISPLAY_RX, pins.P_D_DISPLAY_TX);
   } else {
     pinMode(pins.P_D_RST_IOEXP, OUTPUT);
     digitalWrite(pins.P_D_RST_IOEXP, HIGH);
