@@ -1,6 +1,7 @@
 #if !defined(REMOTESUBSYS_H)
 #define REMOTESUBSYS_H
 
+#include "Input.h"
 #include <LibBB.h>
 #include <LibBBRemotes.h>
 
@@ -37,7 +38,23 @@ public:
 
     void protocolPairedCB(Protocol* proto, const NodeDescription& node);
 
+    //! Set a function button's mode and whether it does incremental rotation (at most one button does), apply it
+    //! to Input, and store it. For buttons 1..4 and Joy.
+    bool setButtonFunction(Input::Button btn, Input::ButtonMode mode, bool incrementalRot);
+
+    virtual void parameterChangedCallback(const String& name);
+
 protected:
+    //! Button functions, exposed as parameters btn1_mode..btn4_mode, btnjoy_mode (0 = immediate, 1 = toggle) and
+    //! incr_rot_btn (Input::Button: 0..3 = Button 1..4, 4 = Joy, 8 = none). Stored with "store" or from the UI.
+    struct ButtonParams {
+        unsigned int mode[5] = {0, 0, 0, 0, 0};    // index = Input::Button 0..4
+        unsigned int incrRotBtn = Input::BUTTON_3;
+    } buttonParams_;
+    static bb::ConfigStorage::HANDLE buttonParamsHandle_;
+    void setupButtonParams();
+    void applyButtonParams();
+
     Protocol *current_, *interremote_;
     MaxlenString currentName_;
     static bool memoryRead(uint8_t index, void* data, size_t size);

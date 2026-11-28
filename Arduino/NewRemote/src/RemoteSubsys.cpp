@@ -12,6 +12,7 @@ using namespace bb::rmt;
 RemoteSubsys RemoteSubsys::inst;
 
 const std::string RemoteSubsys::INTERREMOTE_PROTOCOL_NAME = "default";
+static const ProtocolType INTERREMOTE_PROTOCOL_TYPE = MONACO_ESPNOW;
 static const char* STORAGE_NAMESPACE = "rss";
 
 static const char *HELP = 
@@ -146,6 +147,7 @@ Result RemoteSubsys::initialize() {
     }
 
     removeLegacyStorage();
+    setupButtonParams();
     MUDPProtocol::setNetworkSetupCallback(udpNetworkSetup);
     ProtocolFactory::setMemoryReadFunction(memoryRead);
     ProtocolFactory::setMemoryWriteFunction(memoryWrite);
@@ -159,26 +161,20 @@ Result RemoteSubsys::initialize() {
     interremote_ = ProtocolFactory::loadProtocol(INTERREMOTE_PROTOCOL_NAME);
     if(interremote_ == nullptr) {
         bb::printf("Loading failed, creating new\n");
-        interremote_ = ProtocolFactory::getOrCreateProtocol(MONACO_XBEE);
+        interremote_ = ProtocolFactory::getOrCreateProtocol(INTERREMOTE_PROTOCOL_TYPE);
         if(interremote_ == nullptr) {
-            bb::printf("Couldn't load, get, or create protocol of type %c\n", MONACO_XBEE);
+            bb::printf("Couldn't load, get, or create protocol of type %c\n", INTERREMOTE_PROTOCOL_TYPE);
             return RES_SUBSYS_HW_DEPENDENCY_MISSING;
         }
-        interremote_->setPairingCallback([this](Protocol* p,const NodeDescription& n) {this->protocolPairedCB(p, n);});
-
-        // loadProtocol() may already have created this protocol and failed in init() -- typically because
-        // XBee auto-detection found nothing. getOrCreateProtocol() then returns that same object. Don't run
-        // the (slow) auto-detection a second time. init() sets the node name before it does any work, so a
-        // non-empty node name means init() has been tried.
         if(interremote_->nodeName().empty()) {
             bb::printf("Initializing interremote protocol at 0x%x\n", interremote_);
             interremote_->init(isLeftRemote ? "LeftRemote" : "RightRemote");
+            interremote_->setPairingCallback([this](Protocol* p,const NodeDescription& n) {this->protocolPairedCB(p, n);});
         } else {
             bb::printf("Interremote protocol init already failed during loading, not retrying\n");
         }
     }
     // else: loadProtocol() only returns protocols that it has initialized successfully.
-
 
     if(ProtocolFactory::lastUsedProtocolName() != INTERREMOTE_PROTOCOL_NAME && ProtocolFactory::lastUsedProtocolName() != "") {
         bb::printf("Loading protocol %s\n", ProtocolFactory::lastUsedProtocolName().c_str());
@@ -190,6 +186,16 @@ Result RemoteSubsys::initialize() {
     } else {
         bb::printf("Last stored protocol is interremote, so just using that.\n");
         current_ = interremote_;
+    }
+
+    if(std::find(ProtocolFactory::storedProtocolNames().begin(),
+                 ProtocolFactory::storedProtocolNames().end(),
+                 INTERREMOTE_PROTOCOL_NAME) == ProtocolFactory::storedProtocolNames().end()) {
+        bb::printf("Interremote protocol not stored, storing it now\n");
+        if(storeInterremote() == false) {
+            bb::printf("Storing interremote protocol failed\n");
+            return RES_SUBSYS_HW_DEPENDENCY_MISSING;
+        }
     }
 
     interremote_->setBuilderId(BUILDER_ID);
@@ -444,16 +450,64 @@ Result RemoteSubsys::handleConsoleCommand(const std::vector<String>& words, Cons
         }
     }
 
-    if(words[0] == "info") {
-        if(words.size() != 2) return RES_CMD_INVALID_ARGUMENT_COUNT;
+    if(words[0] == "unpair") {
+        if(words.size() != 3) return RES_CMD_INVALID_ARGUMENT_COUNT;
 
         Protocol *proto = (words[1]=="current" ? current_ : (words[1]=="inter" ? interremote_ : nullptr));
         if(proto == nullptr) {
             stream->printf("%s is nullptr.\n", words[1].c_str());
             return RES_OK;
         }
-        proto->printInfo();
-        return RES_OK;
+
+        const std::vector<NodeDescription>& pairedNodes = proto->pairedNodes();
+
+        if(pairedNodes.empty()) {
+            stream->printf("%s has no paired nodes.\n", words[1].c_str());
+            return RES_OK;
+        }
+
+        NodeDescription nd; bool found = false;
+        for(int i=0; i<pairedNodes.size(); i++) {
+            nd = pairedNodes[i];
+            if(nd.name == words[2] || nd.addr.toString() == words[2].c_str()) {
+                found = true;
+                break;
+            }
+        }
+        if(found == false) {
+            stream->printf("Couldn't find %s in list of paired nodes - try \"info\".", words[2].c_str());
+            return RES_OK;
+        }
+
+        stream->printf("Unpairing from %s... ", words[2].c_str());
+        if(proto->unpairFrom(nd) == true) {
+            stream->printf("Success.\n");
+            return RES_OK;
+        } else {
+            stream->printf("Error.\n");
+            return RES_SUBSYS_COMM_ERROR;
+        }
+    }
+
+    if(words[0] == "info") {
+        if(words.size() != 2) return RES_CMD_INVALID_ARGUMENT_COUNT;
+
+        bb::rmt::ProtocolDescription descr;
+
+        Protocol *proto = (words[1]=="current" ? current_ : (words[1]=="inter" ? interremote_ : nullptr));
+        if(proto != nullptr) {
+            proto->describe(descr);
+            stream->printf(protocolDescriptionToString(descr).c_str());
+            return RES_OK;
+        }
+
+        if(ProtocolFactory::describeStoredProtocol(words[1].c_str(), descr) == true) {
+            stream->printf(protocolDescriptionToString(descr).c_str());
+            return RES_OK;
+        }
+
+        stream->printf("Protocol %s not found.\n", words[1].c_str());
+        return RES_SUBSYS_NO_SUCH_SUBSYS;
     }
 
     return Subsystem::handleConsoleCommand(words, stream);
@@ -516,4 +570,51 @@ void RemoteSubsys::protocolPairedCB(Protocol* proto, const NodeDescription& node
     } else {
         bb::printf("Received pairing CB from protocol %x, which is neither current nor inter - ignoring\n", proto);
     }
+}
+
+
+bb::ConfigStorage::HANDLE RemoteSubsys::buttonParamsHandle_;
+
+static const char* BUTTON_PARAM_NAMES[5] = {"btn1_mode", "btn2_mode", "btn3_mode", "btn4_mode", "btnjoy_mode"};
+
+void RemoteSubsys::setupButtonParams() {
+    for(int i=0; i<5; i++) {
+        addParameter(BUTTON_PARAM_NAMES[i], "Button mode: 0 = immediate, 1 = toggle", buttonParams_.mode[i], 1);
+    }
+    addParameter("incr_rot_btn", "Button for incremental rotation: 0..3 = Button 1..4, 4 = Joy, 8 = none",
+                 buttonParams_.incrRotBtn, Input::BUTTON_NONE);
+
+    buttonParamsHandle_ = ConfigStorage::storage.reserveBlock("rbtn", sizeof(buttonParams_), (uint8_t*)&buttonParams_);
+    if(ConfigStorage::storage.blockIsValid(buttonParamsHandle_)) {
+        ConfigStorage::storage.readBlock(buttonParamsHandle_);
+    } else {
+        bb::printf("Button parameters not stored yet, using defaults\n");
+        ConfigStorage::storage.writeBlock(buttonParamsHandle_);
+    }
+    applyButtonParams();
+}
+
+// Sanitize and push the parameters into Input.
+void RemoteSubsys::applyButtonParams() {
+    for(int i=0; i<5; i++) {
+        if(buttonParams_.mode[i] > Input::BUTTON_MODE_TOGGLE) buttonParams_.mode[i] = Input::BUTTON_MODE_IMMEDIATE;
+        Input::inst.setButtonMode(Input::Button(i), Input::ButtonMode(buttonParams_.mode[i]));
+    }
+    // Only function buttons can do incremental rotation, not Confirm/Left/Right.
+    if(buttonParams_.incrRotBtn > Input::BUTTON_JOY) buttonParams_.incrRotBtn = Input::BUTTON_NONE;
+    Input::inst.setIncrementalRot(Input::Button(buttonParams_.incrRotBtn));
+}
+
+void RemoteSubsys::parameterChangedCallback(const String& name) {
+    if(name == "incr_rot_btn" || name.endsWith("_mode")) applyButtonParams();
+}
+
+bool RemoteSubsys::setButtonFunction(Input::Button btn, Input::ButtonMode mode, bool incrementalRot) {
+    if(btn > Input::BUTTON_JOY) return false;
+    buttonParams_.mode[btn] = mode;
+    if(incrementalRot) buttonParams_.incrRotBtn = btn;
+    else if(buttonParams_.incrRotBtn == unsigned(btn)) buttonParams_.incrRotBtn = Input::BUTTON_NONE;
+    applyButtonParams();
+    if(ConfigStorage::storage.writeBlock(buttonParamsHandle_) != RES_OK) return false;
+    return ConfigStorage::storage.commit() == RES_OK;
 }

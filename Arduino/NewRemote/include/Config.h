@@ -47,7 +47,7 @@ extern bool isLeftRemote;
 
 static const uint8_t P_DETECT_WHICH_REMOTE = A2;
 
-static const uint8_t BUILDER_ID = 0; // Reserved values: 0 - Bjoern, 1 - Felix, 2 - Micke, 3 - Brad
+// BUILDER_ID is generated into BuilderID.h by pre_build_script.py.
 static const uint8_t REMOTE_ID = 0;
 
 // Fixme - can use these to distinguish

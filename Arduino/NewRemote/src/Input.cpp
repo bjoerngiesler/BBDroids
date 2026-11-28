@@ -221,6 +221,16 @@ void Input::resetIncrementalPos() {
   lastIncPosMicros_ = 0;
 }
   
+void Input::setButtonMode(Button btn, ButtonMode mode) {
+  buttonModes_[btn] = mode;
+  toggled_[btn] = false;
+}
+
+Input::ButtonMode Input::buttonMode(Button btn) {
+  auto it = buttonModes_.find(btn);
+  return it == buttonModes_.end() ? BUTTON_MODE_IMMEDIATE : it->second;
+}
+
 void Input::setIncrementalRot(Button btn) {
   incrementalRot_ = btn;
 }
@@ -361,6 +371,19 @@ void Input::update() {
     else btnConfirmReleased();
   }
 
+  // Apply button modes.
+  for(uint8_t i = 0; i < NUM_BUTTONS; i++) {
+    Button b = Button(i);
+    if(buttonMode(b) == BUTTON_MODE_TOGGLE) {
+      effectiveChanged_[b] = buttonsChanged[b] && buttons[b];
+      if(effectiveChanged_[b]) toggled_[b] = !toggled_[b];
+      effective_[b] = toggled_[b];
+    } else {
+      effectiveChanged_[b] = buttonsChanged[b];
+      effective_[b] = buttons[b];
+    }
+  }
+
   if(incrementalPos_ < buttons.size()) {
     if(buttonsChanged[incrementalPos_]) {
       resetIncrementalPos();
@@ -374,8 +397,8 @@ void Input::update() {
 
   if(incrementalRot_ < buttons.size()) {
     // Changed? Remember current rotation
-    if(buttonsChanged[incrementalRot_]) {
-      if(buttons[incrementalRot_]) {
+    if(effectiveChanged_[incrementalRot_]) {
+      if(effective_[incrementalRot_]) {
         if(imu_.available()) {
           float r = rotR; float p = rotP; float h = rotH;
           imu_.getFilteredPRH(incRotP_, incRotR_, incRotH_);
@@ -386,7 +409,7 @@ void Input::update() {
       } else {
         incRotP_ = incRotH_ = incRotR_ = 0;
       }
-    } else if(buttons[incrementalRot_]) { // pressed
+    } else if(effective_[incrementalRot_]) { // pressed (or toggled on)
       float r = rotR; float p = rotP; float h = rotH;
       transformRotation(p, r, h, incRotP_, incRotR_, incRotH_, rotP, rotR, rotH, true);
     } else {
@@ -560,11 +583,11 @@ Result Input::updateTransmitter(bb::rmt::Transmitter* trans) {
   trans->setAxisValue(pot1Axis, pot1, bb::rmt::UNIT_UNITY);
   trans->setAxisValue(pot2Axis, pot2, bb::rmt::UNIT_UNITY);
 
-  trans->setAxisValue(btn1Axis, buttons[BUTTON_1], bb::rmt::UNIT_RAW);
-  trans->setAxisValue(btn2Axis, buttons[BUTTON_2], bb::rmt::UNIT_RAW);
-  trans->setAxisValue(btn3Axis, buttons[BUTTON_3], bb::rmt::UNIT_RAW);
-  trans->setAxisValue(btn4Axis, buttons[BUTTON_4], bb::rmt::UNIT_RAW);
-  trans->setAxisValue(btnJoyAxis, buttons[BUTTON_JOY], bb::rmt::UNIT_RAW);
+  trans->setAxisValue(btn1Axis, effective_[BUTTON_1], bb::rmt::UNIT_RAW);
+  trans->setAxisValue(btn2Axis, effective_[BUTTON_2], bb::rmt::UNIT_RAW);
+  trans->setAxisValue(btn3Axis, effective_[BUTTON_3], bb::rmt::UNIT_RAW);
+  trans->setAxisValue(btn4Axis, effective_[BUTTON_4], bb::rmt::UNIT_RAW);
+  trans->setAxisValue(btnJoyAxis, effective_[BUTTON_JOY], bb::rmt::UNIT_RAW);
   trans->setAxisValue(btnLAxis, buttons[BUTTON_LEFT], bb::rmt::UNIT_RAW);
   trans->setAxisValue(btnRAxis, buttons[BUTTON_RIGHT], bb::rmt::UNIT_RAW);
   trans->setAxisValue(btnConfirmAxis, buttons[BUTTON_CONFIRM], bb::rmt::UNIT_RAW);

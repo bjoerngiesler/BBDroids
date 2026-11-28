@@ -65,6 +65,14 @@ public:
   void setIncrementalPos(Button btn);
   void resetIncrementalPos();
   void setIncrementalRot(Button btn);
+  Button incrementalRot() { return incrementalRot_; }
+
+  //! How a function button (1..4, Joy) behaves. Immediate: state follows the button. Toggle: each push flips it.
+  enum ButtonMode { BUTTON_MODE_IMMEDIATE = 0, BUTTON_MODE_TOGGLE = 1 };
+  void setButtonMode(Button btn, ButtonMode mode);
+  ButtonMode buttonMode(Button btn);
+  //! The state after applying the button mode -- what is transmitted, and what incremental rotation uses.
+  bool effectiveButtonState(Button btn) { return effective_[btn]; }
 
   bool anyButtonPressed();
 
@@ -83,6 +91,8 @@ public:
   AxisCalib hCalib, vCalib;
 
   std::map<Button,bool> buttons, buttonsChanged;
+  std::map<Button,ButtonMode> buttonModes_;
+  std::map<Button,bool> toggled_, effective_, effectiveChanged_;
 
   bool btnLChanged, btnRChanged, btnConfirmChanged;
 
