@@ -23,6 +23,7 @@
 #include "UI/MixDiagramWidget.h"
 #include "UI/ConfirmDialog.h"
 #include "UI/ButtonModeDialog.h"
+#include "UI/ParamEditDialog.h"
 
 using namespace bb;
 using namespace bb::rmt;
@@ -41,6 +42,9 @@ public:
     void populateProtocolsMenu(Menu* menu);
     void populateButtonModeMenu(Menu* menu);
     void populateVariablesMenu(Menu* menu);
+    void populateNodeVariablesMenu(Menu* menu, Protocol* proto, const NodeDescription& n);
+    void populateVariableGroupMenu(Menu* menu, Protocol* proto, const NodeDescription& n, uint8_t group);
+    void editRemoteVariable(Menu* groupMenu, Protocol* proto, const NodeDescription& n, uint8_t group, uint8_t index);
     void populateNodeMenu(Menu* menu, const NodeDescription& n);
     void populatePairDroidMenu(Menu* menu);
     void populatePairRemoteMenu(Menu* menu);
@@ -106,6 +110,7 @@ protected:
     shared_ptr<MixDiagramWidget> mixDiagram_;
     shared_ptr<ConfirmDialog> confirmDialog_;
     shared_ptr<ButtonModeDialog> buttonModeDialog_;
+    shared_ptr<ParamEditDialog> paramEditDialog_;
     
     bool dialogActive_;
     Widget *dialog_;
@@ -114,7 +119,6 @@ protected:
     shared_ptr<ProtocolIconWidget> protocolIcon_;   // bottom bar, first slot
     shared_ptr<SignalWidget> rightSignal_, droidSignal_;
     shared_ptr<BatteryWidget> battery_;
-    unsigned long lastBarRefreshMs_ = 0;
     shared_ptr<RotaWidget> mainVis_;
     shared_ptr<RemoteVisWidget> remoteVisL_, remoteVisR_;
     shared_ptr<DroidVisWidget> droidVis_;

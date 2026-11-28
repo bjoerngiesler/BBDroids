@@ -86,6 +86,7 @@ UI::UI() {
     mixDiagram_ = make_shared<MixDiagramWidget>();
     confirmDialog_ = make_shared<ConfirmDialog>();
     buttonModeDialog_ = make_shared<ButtonModeDialog>();
+    paramEditDialog_ = make_shared<ParamEditDialog>();
 }
 
 void UI::start() {
@@ -134,19 +135,104 @@ void UI::populateRemoteConfigMenu(Menu* menu) {
     menu->addEntry("Send Repeats...", [this](Widget*) { showSendRepeatsDialog(); });
 }
 
+// Variables (parameters) of other nodes: node -> group -> variable. Nodes are the paired nodes of the current
+// and the interremote protocol, without duplicates, receivers first.
 void UI::populateVariablesMenu(Menu* menu) {
     menu->clear();
     menu->setName("Variables");
-    Protocol* current = RemoteSubsys::inst.currentProtocol();
-    if(current == nullptr) return;
-    for(auto& n: current->pairedNodes()) {
-        if(!n.isReceiver) continue;
-        menu->addSubmenu(String(n.name), [](Menu* m) {
-            m->clear();
-            // Not implemented yet: the receiver's variables.
-            m->addEntry("Not implemented yet", [](Widget*) {});
+
+    std::vector<std::pair<Protocol*, NodeDescription>> nodes;
+    for(Protocol* p: {RemoteSubsys::inst.currentProtocol(), RemoteSubsys::inst.interremoteProtocol()}) {
+        if(p == nullptr) continue;
+        for(auto& n: p->pairedNodes()) {
+            bool dup = false;
+            for(auto& o: nodes) if(o.second.addr == n.addr) { dup = true; break; }
+            if(!dup) nodes.push_back({p, n});
+        }
+    }
+    std::stable_sort(nodes.begin(), nodes.end(), [](const std::pair<Protocol*, NodeDescription>& a,
+                                                    const std::pair<Protocol*, NodeDescription>& b) {
+        return a.second.isReceiver && !b.second.isReceiver;
+    });
+    for(auto& pn: nodes) {
+        Protocol* proto = pn.first;
+        NodeDescription n = pn.second;
+        menu->addSubmenu(String(n.name), [proto, n](Menu* m) { UI::ui.populateNodeVariablesMenu(m, proto, n); });
+    }
+}
+
+// Retrieves the node's parameters over the network every time the menu is entered.
+void UI::populateNodeVariablesMenu(Menu* menu, Protocol* proto, const NodeDescription& n) {
+    menu->clear();
+    menu->setName(String(n.name));
+    showMessage("Retrieving...");
+    bb::Runloop::runloop.excuseOverrun();
+    if(!proto->retrieveParameters(n)) {
+        showMessage("Retrieving failed", 2000, Display::LIGHTRED1);
+        return;
+    }
+    const auto& groups = proto->remoteParameters(n.addr);
+    for(uint8_t gi=0; gi<groups.size(); gi++) {
+        menu->addSubmenu(String(groups[gi].name.c_str()), [proto, n, gi](Menu* m) {
+            UI::ui.populateVariableGroupMenu(m, proto, n, gi);
         });
     }
+    if(groups.empty()) menu->addEntry("No variables", [](Widget*) {});
+}
+
+static String remoteValueString(const RemoteParameter& p) {
+    char buf[24];
+    switch(p.type) {
+    case bb::rmt::Parameter::TYPE_BOOL: return p.value.i ? "On" : "Off";
+    case bb::rmt::Parameter::TYPE_FLOAT: snprintf(buf, sizeof(buf), "%g", p.value.f); return buf;
+    case bb::rmt::Parameter::TYPE_STRING: return p.secret ? String("****") : String(("\"" + p.stringValue + "\"").c_str());
+    default: snprintf(buf, sizeof(buf), "%ld", (long)p.value.i); return buf;
+    }
+}
+
+// One entry per variable, "name=value", from the cache filled when the node menu was entered.
+void UI::populateVariableGroupMenu(Menu* menu, Protocol* proto, const NodeDescription& n, uint8_t group) {
+    menu->clear();
+    const auto& groups = proto->remoteParameters(n.addr);
+    if(group >= groups.size()) return;
+    const RemoteParameterGroup& g = groups[group];
+    menu->setName(String(g.name.c_str()));
+    for(uint8_t pi=0; pi<g.parameters.size(); pi++) {
+        const RemoteParameter& p = g.parameters[pi];
+        menu->addEntry(String(p.name.c_str()) + "=" + remoteValueString(p), [this, menu, proto, n, group, pi](Widget*) {
+            editRemoteVariable(menu, proto, n, group, pi);
+        });
+    }
+}
+
+// Edit dialog for one variable. OK sets it on the node and asks the node to save (user interfaces save on OK),
+// then shows the group again with the values read back from the node.
+void UI::editRemoteVariable(Menu* groupMenu, Protocol* proto, const NodeDescription& n, uint8_t group, uint8_t index) {
+    const auto& groups = proto->remoteParameters(n.addr);
+    if(group >= groups.size() || index >= groups[group].parameters.size()) return;
+    RemoteParameter p = groups[group].parameters[index];   // copy: the cache may be refreshed below
+
+    if(p.readOnly) { showMessage(String(p.name.c_str()) + " is read-only", 2000); return; }
+    if(p.type == bb::rmt::Parameter::TYPE_STRING) { showMessage("Edit strings on the console", 2000); return; }
+
+    using bb::rmt::Parameter;
+    paramEditDialog_->setup(String(p.name.c_str()), p.type, p.asDouble(),
+                            p.hasMin, Parameter::toDouble(p.type, p.min), p.hasMax, Parameter::toDouble(p.type, p.max),
+                            Parameter::toDouble(p.type, p.step));
+    paramEditDialog_->setOKCallback([this, groupMenu, proto, n, group, index](double value) {
+        showMessage("Setting...");
+        bb::Runloop::runloop.excuseOverrun();
+        if(!proto->setRemoteParameter(n, group, index, value)) {
+            showMessage("Setting failed", 2000, Display::LIGHTRED1);
+        } else if(!proto->saveRemoteParameters(n)) {
+            showMessage("Saving failed", 2000, Display::LIGHTRED1);
+        } else {
+            showMessage("Saved", 1000, Display::LIGHTGREEN1);
+        }
+        proto->retrieveParameterValues(n);
+        groupMenu->enter();   // repopulate from the refreshed cache
+    });
+    showDialog(paramEditDialog_.get());
 }
 
 // Per node: Unpair... (from every protocol the node is paired in, after asking).
@@ -203,7 +289,7 @@ void UI::populateButtonModeMenu(Menu* menu) {
     menu->setName("Button Mode");
 
     // Function buttons; the icon shows each one's mode and whether it does incremental rotation.
-    // Stored as RemoteSubsys parameters (btnN_mode, incr_rot_btn).
+    // Stored in the parameter group "remote" (btnNMode, incrRotBtn), saved on OK.
     static const struct { Input::Button btn; const char* name; } BUTTONS[] = {
         {Input::BUTTON_1, "Button 1"}, {Input::BUTTON_2, "Button 2"}, {Input::BUTTON_3, "Button 3"},
         {Input::BUTTON_4, "Button 4"}, {Input::BUTTON_JOY, "Joy Btn"},
@@ -597,21 +683,6 @@ void UI::populateMenus() {
 }
 
 void UI::drawGUI() {
-    // The display link has no flow control while display replies aren't read (see Display::text()), so
-    // commands can get lost in bursts. Parts that are only drawn on change would then stay missing; repaint
-    // them every BAR_REFRESH_MS so a lost command repairs itself.
-    static const unsigned long BAR_REFRESH_MS = 2000;
-    if(millis() - lastBarRefreshMs_ > BAR_REFRESH_MS) {
-        lastBarRefreshMs_ = millis();
-        topLabel_->setNeedsFullRedraw();
-        lockedLabel_->setNeedsFullRedraw();
-        battery_->setNeedsFullRedraw();
-        bottomLabel_->setNeedsFullRedraw();
-        protocolIcon_->setNeedsFullRedraw();
-        rightSignal_->setNeedsFullRedraw();
-        droidSignal_->setNeedsFullRedraw();
-    }
-
     if(Input::inst.faceButtonsLocked()) {
         lockedLabel_->draw();
     } else {

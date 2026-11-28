@@ -13,7 +13,8 @@
 * Variables...
     * HEADER: Variables
     * <Receiver 1..n>
-        * <Variable 1..n> (not implemented yet)
+        * <Group 1..n>
+            * <Variable 1..n>
 * Node Network...
     * HEADER: Network
     * <Node 1..n> sorted: receivers first, transmitters second, configurators last, no duplicates

@@ -4,7 +4,7 @@ Open items only. Delete this file once they are resolved.
 
 ## Display link: no flow control for most commands
 
-Only `Display::text()` (and the logo command) wait for the display's acknowledgement; rect/line/circle etc. are sent without waiting. Big bursts (full redraws) can therefore lose commands. Mitigated by waiting in `text()` (stale acks are dropped first) and by repainting the top/bottom bars every 2 s (`UI::drawGUI()`). If parts of the screen still go missing, let filled `Display::rect()` wait for its ack too.
+Only `Display::text()` (and the logo command) wait for the display's acknowledgement; rect/line/circle etc. are sent without waiting. Big bursts (full redraws) can therefore lose commands. Mitigated by waiting in `text()` (stale acks are dropped first). If parts of the screen still go missing, let filled `Display::rect()` wait for its ack too.
 
 (The receive problem from 2026-11-27 is solved: Arduino core 3.3.x connects only TX when `setPins()` is called before the first `begin()`. The UARTs are now started with their pins in `begin()` in `main.cpp`. Diagnostic firmware: `pio run -e uartdiag -t upload`.)
 
