@@ -40,6 +40,12 @@ public:
     void protocolPairedCB(Protocol* proto, const NodeDescription& node);
     void protocolPairingChanged(Protocol* proto, const NodeDescription& node, bool paired);
     void attachStorageCallbacks(Protocol* proto);
+    void storeProtocolState(Protocol* proto);   //!< store interremote or (stored) current, and commit
+    //! Move `proto` and all its paired nodes to `channel` (Protocol::changeChannel()). While it runs, the nodes'
+    //! COMEALIVEs on the new channel are part of the protocol -- channelChangeInProgress() tells LeftSubsys not
+    //! to answer them with a re-pairing, which would block the change.
+    bool changeChannel(Protocol* proto, uint8_t channel);
+    bool channelChangeInProgress() { return channelChangeInProgress_; }
 
     //! Set a function button's mode and whether it does incremental rotation (at most one button does), apply it
     //! to Input, and store it. For buttons 1..4 and Joy.
@@ -68,6 +74,7 @@ protected:
     int wifiPowerSave_ = 0;
     //! Last used protocol that couldn't be loaded at boot because Wi-Fi wasn't up (UDP); loaded once it is.
     std::string pendingLoadName_;
+    bool channelChangeInProgress_ = false;
     unsigned long lastWifiRetryMs_ = 0;
     int8_t appliedTxQ_ = -128;      // what the radio reported after our last set (it rounds to supported levels)
     int appliedTxDbm_ = -1;         // wifiTxPowerDbm_ at that time

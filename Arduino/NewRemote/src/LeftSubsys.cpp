@@ -119,6 +119,8 @@ void LeftSubsys::dataReceivedCB(const NodeAddr& addr, uint8_t seqnum, const void
 } 
 
 void LeftSubsys::nodeCameAlive(const NodeAddr& addr, const MPairingPacket& packet) {
+    // During our channel change, paired nodes announce themselves on the new channel -- no re-pairing then.
+    if(RemoteSubsys::inst.channelChangeInProgress()) return;
     if(currentProto_->isPaired(addr))
         currentProto_->rePairWithConnected(packet.pairingPayload.discovery.isReceiver, packet.pairingPayload.discovery.isTransmitter, packet.pairingPayload.discovery.isConfigurator);
 }

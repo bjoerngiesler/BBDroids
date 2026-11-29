@@ -45,6 +45,8 @@ static const char *HELP =
 "\twifi ps {on|off}                     Wi-Fi modem sleep on or off (default) = parameter wifi.powerSave\n"\
 "\twifi txpower <dBm>                   Maximum Wi-Fi/ESP-NOW TX power (2..20 dBm) = parameter wifi.txPower\n"\
 "\tlinkstats                            Right remote link: packets received/missed since the last call\n"\
+"\tspectrum {current|inter}             Measure how busy each radio channel is (interrupts the link briefly)\n"\
+"\tchannel {current|inter} [<ch>]       Show the channel, or move this node and all paired nodes to <ch>\n"\
 "\tparams query {current|inter} {<name>|<addr>} [<group>]\n"\
 "\t                                     Retrieve and list the parameters of a paired node over the network\n"\
 "\tparams rset {current|inter} {<name>|<addr>} <group> <param> <value>\n"\
@@ -657,6 +659,38 @@ Result RemoteSubsys::handleConsoleCommand(const std::vector<String>& words, Cons
         return handleParamsCommand(words, stream);
     }
 
+    if(words[0] == "spectrum" || words[0] == "channel") {
+        if(words.size() < 2) return RES_CMD_INVALID_ARGUMENT_COUNT;
+        Protocol *proto = (words[1]=="current" ? current_ : (words[1]=="inter" ? interremote_ : nullptr));
+        if(proto == nullptr) return RES_CMD_INVALID_ARGUMENT;
+        bb::Runloop::runloop.excuseOverrun();
+        if(words[0] == "spectrum") {
+            if(words.size() != 2) return RES_CMD_INVALID_ARGUMENT_COUNT;
+            SpectrumMeasurement m;
+            if(!proto->supportsSpectrumMeasurement() || !proto->measureSpectrum(m)) {
+                stream->printf("No spectrum measurement on this protocol.\n");
+                return RES_CMD_FAILURE;
+            }
+            stream->printf("Current channel %d, unit %s\n", m.currentChannel, m.unit == SpectrumMeasurement::UNIT_DBM ? "dBm" : "%");
+            for(auto& c: m.channels) stream->printf("  ch %2d  %4d MHz  %6.1f%s\n", c.channel, c.centerMHz, c.value, c.channel == m.currentChannel ? "  <- current" : "");
+            return RES_OK;
+        }
+        // channel {current|inter} [<ch>]
+        if(words.size() == 2) {
+            stream->printf("Channel %d%s, available:", proto->currentChannel(), proto->supportsChannelChange() ? "" : " (no channel change)");
+            for(uint8_t c: proto->availableChannels()) stream->printf(" %d", c);
+            stream->printf("\n");
+            return RES_OK;
+        }
+        if(words.size() != 3) return RES_CMD_INVALID_ARGUMENT_COUNT;
+        if(!proto->supportsChannelChange()) { stream->printf("No channel change on this protocol.\n"); return RES_CMD_FAILURE; }
+        uint8_t ch = atoi(words[2].c_str()), old = proto->currentChannel();
+        stream->printf("Moving this node and %d paired node(s) from channel %d to %d...\n", proto->pairedNodes().size(), old, ch);
+        bool ok = changeChannel(proto, ch);
+        stream->printf("%s -- now on channel %d.\n", ok ? "Success" : "Failed", proto->currentChannel());
+        return ok ? RES_OK : RES_CMD_FAILURE;
+    }
+
     if(words[0] == "info") {
         if(words.size() != 2) return RES_CMD_INVALID_ARGUMENT_COUNT;
 
@@ -730,6 +764,35 @@ void RemoteSubsys::attachStorageCallbacks(Protocol* proto) {
     if(proto == nullptr) return;
     proto->setPairingCallback([this](Protocol* p, const NodeDescription& n) { protocolPairingChanged(p, n, true); });
     proto->setUnpairingCallback([this](Protocol* p, const NodeDescription& n) { protocolPairingChanged(p, n, false); });
+    // A committed channel change -- ours as configurator, or one a configurator moved us to -- is stored like a pairing.
+    proto->setChannelChangedCallback([this](Protocol* p, uint8_t channel) {
+        bb::printf("Channel changed to %d, ", channel);
+        storeProtocolState(p);
+    });
+}
+
+bool RemoteSubsys::changeChannel(Protocol* proto, uint8_t channel) {
+    if(proto == nullptr) return false;
+    channelChangeInProgress_ = true;
+    bb::Runloop::runloop.excuseOverrun();
+    bool ok = proto->changeChannel(channel);
+    bb::Runloop::runloop.excuseOverrun();
+    channelChangeInProgress_ = false;
+    return ok;
+}
+
+void RemoteSubsys::storeProtocolState(Protocol* proto) {
+    if(proto == interremote_) {
+        bb::printf("storing interremote\n");
+        storeInterremote();
+        ProtocolFactory::commit();
+    } else if(proto == current_ && current_->storageName() != "") {
+        bb::printf("storing current as \"%s\"\n", current_->storageName().c_str());
+        storeCurrent(current_->storageName());
+        ProtocolFactory::commit();
+    } else {
+        bb::printf("not stored (protocol neither interremote nor stored current)\n");
+    }
 }
 
 void RemoteSubsys::protocolPairedCB(Protocol* proto, const NodeDescription& node) {

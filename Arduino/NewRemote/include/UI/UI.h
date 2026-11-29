@@ -24,6 +24,7 @@
 #include "UI/ConfirmDialog.h"
 #include "UI/ButtonModeDialog.h"
 #include "UI/ParamEditDialog.h"
+#include "UI/ChannelDialog.h"
 
 using namespace bb;
 using namespace bb::rmt;
@@ -73,6 +74,7 @@ public:
     //! Show the mix curve dialog for inter. onOK is called with the edited curve; Cancel does nothing.
     void showMixCurveDialog(const Interpolator& inter, std::function<void(const Interpolator&)> onOK);
     //! Ask a yes/no question; cb gets the answer after the dialog has closed.
+    void showChannelDialog(bb::rmt::Protocol* proto, const String& linkName);
     void showConfirmDialog(const String& question, const String& yes, const String& no, std::function<void(bool)> cb);
     void hideDialog();
     
@@ -114,6 +116,7 @@ protected:
     shared_ptr<ConfirmDialog> confirmDialog_;
     shared_ptr<ButtonModeDialog> buttonModeDialog_;
     shared_ptr<ParamEditDialog> paramEditDialog_;
+    shared_ptr<ChannelDialog> channelDialog_;
     
     bool dialogActive_;
     Widget *dialog_;

@@ -87,6 +87,7 @@ UI::UI() {
     confirmDialog_ = make_shared<ConfirmDialog>();
     buttonModeDialog_ = make_shared<ButtonModeDialog>();
     paramEditDialog_ = make_shared<ParamEditDialog>();
+    channelDialog_ = make_shared<ChannelDialog>();
 }
 
 void UI::start() {
@@ -282,6 +283,38 @@ void UI::populateNetworkMenu(Menu* menu) {
 
     menu->addSubmenu("Pair remote...", [](Menu* m){ UI::ui.populatePairRemoteMenu(m); });
     menu->addSubmenu("Pair droid...", [](Menu* m){ UI::ui.populatePairDroidMenu(m); });
+
+    // Channel...: the links that can change channels. One: straight to its dialog; two: pick the link first.
+    Protocol* cur = RemoteSubsys::inst.currentProtocol();
+    Protocol* inter = RemoteSubsys::inst.interremoteProtocol();
+    std::vector<std::pair<Protocol*, String>> links;
+    if(cur != nullptr && cur == inter) links.push_back({cur, "All"});
+    else {
+        if(cur != nullptr) links.push_back({cur, "Droids"});
+        if(inter != nullptr) links.push_back({inter, "Remotes"});
+    }
+    std::vector<std::pair<Protocol*, String>> capable;
+    for(auto& l: links) if(l.first->supportsChannelChange()) capable.push_back(l);
+    if(capable.size() == 1) {
+        auto l = capable[0];
+        menu->addEntry("Channel...", [this, l](Widget*) { showChannelDialog(l.first, l.second); });
+    } else if(capable.size() > 1) {
+        menu->addSubmenu("Channel...", [this, capable](Menu* m) {
+            m->clear();
+            m->setName("Channel");
+            for(auto& l: capable) {
+                String entry = l.second + " ch" + String(l.first->currentChannel());
+                m->addEntry(entry, [this, l](Widget*) { showChannelDialog(l.first, l.second); });
+            }
+        });
+    } else {
+        menu->addEntry("Channel...", [this](Widget*) { showMessage("No channel change on these links", 2000); });
+    }
+}
+
+void UI::showChannelDialog(Protocol* proto, const String& linkName) {
+    channelDialog_->setup(proto, linkName);
+    showDialog(channelDialog_.get());
 }
 
 void UI::populateButtonModeMenu(Menu* menu) {
