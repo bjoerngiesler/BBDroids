@@ -43,6 +43,7 @@ static const char *HELP =
 "\twifi                                 Show radio state (Wi-Fi mode, channel, power save, ESP-NOW peers)\n"\
 "\twifi scan                            List visible Wi-Fi networks with signal strength\n"\
 "\twifi ps {on|off}                     Wi-Fi modem sleep on (default) or off, not stored\n"\
+"\twifi txpower <dBm>                   Maximum Wi-Fi/ESP-NOW TX power (2..20 dBm) = parameter wifi.txPower\n"\
 "\tlinkstats                            Right remote link: packets received/missed since the last call\n"\
 "\tparams query {current|inter} {<name>|<addr>} [<group>]\n"\
 "\t                                     Retrieve and list the parameters of a paired node over the network\n"\
@@ -244,6 +245,10 @@ Result RemoteSubsys::initialize() {
             .help("0..3 = Button 1..4, 4 = Joy, 8 = none").onChange(apply);
     }
 
+    ParameterRegistry::global().group("wifi").add("txPower", wifiTxPowerDbm_).range(2, 20)
+        .help("Max Wi-Fi/ESP-NOW TX power in dBm")
+        .onChange([this](bb::rmt::Parameter&, bb::rmt::Parameter::Source) { lastTxPowerCheckMs_ = 0; });
+
     initialized_ = true;
 
     return Subsystem::initialize("rss", "Remote Subsystem",  HELP);
@@ -279,12 +284,20 @@ Protocol* RemoteSubsys::createProtocol(ProtocolType type) {
     if(type == interremote_->protocolType()) {
         return nullptr;
     }
+    // The factory keeps one instance per type, so the old current must go through destroyProtocol() (a plain
+    // delete left a dangling factory entry that the next load of that type crashed on). If it has the type we
+    // want, destroy it first -- getOrCreateProtocol() would hand it back otherwise.
+    Protocol *old = (current_ != nullptr && current_ != interremote_) ? current_ : nullptr;
+    bool fellBackToInter = false;
+    if(old != nullptr && old->protocolType() == type) {
+        ProtocolFactory::destroyProtocol(&old);
+        current_ = interremote_;
+        fellBackToInter = true;
+    }
     Protocol *proto = ProtocolFactory::getOrCreateProtocol(type);
     if(proto == nullptr) {
+        if(fellBackToInter && currentChangedCB_ != nullptr) currentChangedCB_(current_);
         return nullptr;
-    }
-    if(current_ != nullptr && current_ != interremote_) {
-        delete current_;
     }
     current_ = proto;
     current_->init(isLeftRemote ? "LeftRemote" : "RightRemote");
@@ -294,6 +307,8 @@ Protocol* RemoteSubsys::createProtocol(ProtocolType type) {
     if(currentChangedCB_ != nullptr) {
         currentChangedCB_(current_);
     }
+    // after the switch, like loadCurrent(), so nobody still uses the old one
+    if(old != nullptr) ProtocolFactory::destroyProtocol(&old);
 
     return current_;
 }
@@ -325,6 +340,17 @@ std::string RemoteSubsys::nextProtocolName() {
 
 Result RemoteSubsys::step() {
     if(interremote_ == nullptr) return RES_SUBSYS_HW_DEPENDENCY_MISSING;
+    // Protocols (re)start Wi-Fi at full power -- re-apply wifi.txPower once a second if it differs.
+    if(lastTxPowerCheckMs_ == 0 || millis() - lastTxPowerCheckMs_ > 1000) {
+        lastTxPowerCheckMs_ = millis();
+        int8_t q = 0;
+        if(esp_wifi_get_max_tx_power(&q) == ESP_OK && (q != appliedTxQ_ || appliedTxDbm_ != wifiTxPowerDbm_)) {
+            if(esp_wifi_set_max_tx_power(wifiTxPowerDbm_ * 4) == ESP_OK && esp_wifi_get_max_tx_power(&appliedTxQ_) == ESP_OK) {
+                appliedTxDbm_ = wifiTxPowerDbm_;
+                if(appliedTxQ_ != q) bb::printf("Wi-Fi TX power set to %.2f dBm\n", appliedTxQ_ / 4.0);
+            }
+        }
+    }
     interremote_->step();
     if(current_ != nullptr && current_ != interremote_) {
         current_->step();
@@ -395,23 +421,8 @@ Result RemoteSubsys::handleConsoleCommand(const std::vector<String>& words, Cons
         const String& name = words[2];
         
         if(words[1] == "current") {
-            Protocol *proto = ProtocolFactory::loadProtocol(name.c_str());
-            if(proto == nullptr) {
-                stream->printf("Protocol is null\n");
-                return RES_SUBSYS_RESOURCE_NOT_AVAILABLE;
-            }
-
-            if(current_ != proto && current_ != interremote_) {
-                stream->printf("Destroying current\n");
-                ProtocolFactory::destroyProtocol(&current_);
-            } else {
-                if(current_ == proto) { stream->printf("not deleting, the new one is the current_\n"); }
-                if(current_ == interremote_) { stream->printf("not deleting, the old one is the interremote_\n"); }
-            }
-            current_ = proto;
-            attachStorageCallbacks(current_);
-
-            if(currentChangedCB_ != nullptr) currentChangedCB_(current_);
+            // same as the menu: switch, then destroy the old one, and remember it as last used
+            if(loadCurrent(name.c_str()) == false) return RES_SUBSYS_RESOURCE_NOT_AVAILABLE;
         } else {
             stream->printf("Changing inter currently not implemented\n");
         }
@@ -566,7 +577,20 @@ Result RemoteSubsys::handleConsoleCommand(const std::vector<String>& words, Cons
         return RES_OK;
     }
 
+    if(words[0] == "wifi" && words.size() == 3 && words[1] == "txpower") {
+        // Max TX power in dBm (2..20) -- some boards only transmit reliably below full power.
+        int dbm = atoi(words[2].c_str());
+        if(dbm < 2 || dbm > 20) return RES_CMD_INVALID_ARGUMENT;
+        wifiTxPowerDbm_ = dbm;          // the wifi.txPower parameter; step() applies it
+        lastTxPowerCheckMs_ = 0;
+        stream->printf("Max TX power %d dBm (\"params save\" keeps it).\n", dbm);
+        return RES_OK;
+    }
+
     if(words[0] == "wifi") {
+        int8_t txq = 0;
+        esp_wifi_get_max_tx_power(&txq);
+        stream->printf("Max TX power %.2f dBm\n", txq / 4.0);
         wifi_mode_t mode = WIFI_MODE_NULL;
         esp_wifi_get_mode(&mode);
         uint8_t primary = 0; wifi_second_chan_t second = WIFI_SECOND_CHAN_NONE;

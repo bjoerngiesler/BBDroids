@@ -58,6 +58,12 @@ protected:
     static int paramRead(const std::string& key, void* data, size_t maxSize);
     static bool paramWrite(const std::string& key, const void* data, size_t size);
     void applyButtonParams();
+    //! Parameter wifi.txPower: max Wi-Fi/ESP-NOW TX power in dBm, applied whenever Wi-Fi runs (see step()).
+    //! Some boards only transmit reliably below full power.
+    int wifiTxPowerDbm_ = 20;
+    unsigned long lastTxPowerCheckMs_ = 0;
+    int8_t appliedTxQ_ = -128;      // what the radio reported after our last set (it rounds to supported levels)
+    int appliedTxDbm_ = -1;         // wifiTxPowerDbm_ at that time
 
     Protocol *current_, *interremote_;
     MaxlenString currentName_;
