@@ -35,6 +35,7 @@ public:
     void setCurrentChangedCB(std::function<void(Protocol*)> currentChangedCB);
 
     bool loadCurrent(const std::string& name);
+    void applyRadioParams();       //!< wifi.txPower / wifi.powerSave, if Wi-Fi runs
 
     void protocolPairedCB(Protocol* proto, const NodeDescription& node);
     void protocolPairingChanged(Protocol* proto, const NodeDescription& node, bool paired);
@@ -62,6 +63,12 @@ protected:
     //! Some boards only transmit reliably below full power.
     int wifiTxPowerDbm_ = 20;
     unsigned long lastTxPowerCheckMs_ = 0;
+    //! Parameter wifi.powerSave: 0 (default) = modem sleep off. Modem sleep makes the station receive
+    //! broadcast/multicast only at DTIM beacons and cost 2.5-4% UDP loss plus lost discovery replies in tests.
+    int wifiPowerSave_ = 0;
+    //! Last used protocol that couldn't be loaded at boot because Wi-Fi wasn't up (UDP); loaded once it is.
+    std::string pendingLoadName_;
+    unsigned long lastWifiRetryMs_ = 0;
     int8_t appliedTxQ_ = -128;      // what the radio reported after our last set (it rounds to supported levels)
     int appliedTxDbm_ = -1;         // wifiTxPowerDbm_ at that time
 

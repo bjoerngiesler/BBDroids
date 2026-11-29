@@ -345,10 +345,11 @@ void Input::update() {
 
   #if defined(ARDUINO_ARCH_ESP32) // ESP reads buttons from the MCP expander. Non-ESP does it from the interrupt routine block above.
   if(mcpOK_) {
+    uint16_t gpio = mcp_.readGPIOAB();   // all 16 pins in one I2C transaction (was one per button, ~1.4 ms)
     for(uint8_t i = 0; i < NUM_BUTTONS; i++) {
       Button b = Button(i);
       ButtonPin pin = buttonToPin(b);
-      if (mcp_.digitalRead(int(pin)) == LOW) {
+      if ((gpio & (1u << int(pin))) == 0) {
         if(buttons[b] == false) buttonsChanged[b] = true;
         else buttonsChanged[b] = false;
         buttons[b] = true;
@@ -359,7 +360,12 @@ void Input::update() {
       }
     }
   } else {
-    bb::printf("MCP not OK\n");
+    // no expander (e.g. a bare board): say so now and then, not every cycle
+    static unsigned long lastMsg = 0;
+    if(lastMsg == 0 || millis() - lastMsg > 30000) {
+      lastMsg = millis();
+      bb::printf("MCP not OK -- buttons not available\n");
+    }
   }
 #endif // ARDUINO_ARCH_ESP32
   if(buttonsChanged[BUTTON_LEFT]) {
@@ -422,6 +428,7 @@ void Input::update() {
   }
 }
 
+// (end of update)
 float Input::secondsSinceLastMotion() {
   return WRAPPEDDIFF(millis(), lastMotionMS_, ULONG_MAX) / 1e3;
 }

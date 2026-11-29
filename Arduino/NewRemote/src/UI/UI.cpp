@@ -682,21 +682,31 @@ void UI::populateMenus() {
 #endif
 }
 
-void UI::drawGUI() {
-    if(Input::inst.faceButtonsLocked()) {
-        lockedLabel_->draw();
-    } else {
-        topLabel_->draw();
+void UI::drawGUI(int part) {
+    // part 0..3 draws a quarter (one per runloop cycle, so a single cycle doesn't carry the whole screen over
+    // the display UART); -1 draws everything.
+    if(part < 0 || part == 1) {
+        if(Input::inst.faceButtonsLocked()) {
+            lockedLabel_->draw();
+        } else {
+            topLabel_->draw();
+        }
+        battery_->setLevel(Input::inst.battery);
+        battery_->draw();
+        droidSignal_->draw();   // the two signal bars in different cycles: a bar change is ~5 display commands
     }
-    battery_->setLevel(Input::inst.battery);
-    battery_->draw();
-    bottomLabel_->draw();
-    if(RemoteSubsys::inst.currentProtocol() != nullptr) protocolIcon_->setType(RemoteSubsys::inst.currentProtocol()->protocolType());
-    protocolIcon_->draw();
-    rightSignal_->draw();
-    droidSignal_->draw();
-    if(dialog_ != nullptr) dialog_->draw();
-    else if(mainWidget_ != NULL) mainWidget_->draw();
+    if(part < 0 || part == 2) {
+        bottomLabel_->draw();
+        if(RemoteSubsys::inst.currentProtocol() != nullptr) protocolIcon_->setType(RemoteSubsys::inst.currentProtocol()->protocolType());
+        protocolIcon_->draw();
+    }
+    if(part < 0 || part == 3) {
+        rightSignal_->draw();
+    }
+    if(part < 0 || part == 0) {
+        if(dialog_ != nullptr) dialog_->draw();
+        else if(mainWidget_ != NULL) mainWidget_->draw();
+    }
     needsScreensaverRedraw_ = true;
 }
 
@@ -915,31 +925,30 @@ void UI::updateRightSeqnum(uint8_t seqnum) {
     rightStats_.received++;
     if(diff>1) {
         rightStats_.missed += diff-1;
-        Console::console.printfBroadcast("Seqnum expected: %d, received: %d, missed %d\n", lastRightSeqnum_+1, seqnum, diff-1);
+        missedRight_ += diff-1;
     }
     lastRightSeqnum_ = seqnum;
+    reportMissed();
     rightSignal_->packetReceived(seqnum, 8);
 }
 
 
 void UI::visualizeFromTelemetry(Protocol* proto, const NodeAddr& addr, uint8_t seqnum, const Telemetry& telem) {
-    uint8_t expected;
-
-    bb::printf("Got telemetry from %s\n", addr.toString().c_str());
-
-    droidSignal_->packetReceived(seqnum, 8);
-
-    expected = (lastDroidSeqnum_+1)%8;
-    if(seqnum != expected) {
-        int missed;
-        if(expected < seqnum) missed = seqnum - expected;
-        else missed = 8 + (seqnum - expected);
-        Console::console.printfBroadcast("Seqnum expected: %d, received: %d, missed %d\n", expected, seqnum, missed);
-    }
-    
+    // No loss count here: a node numbers all its packets in one sequence, not per recipient, so a droid that
+    // also talks to others shows gaps that aren't losses. Several senders: only compare within one.
+    if(addr == lastDroidAddr_) droidSignal_->packetReceived(seqnum, 8);
+    lastDroidAddr_ = addr;
     lastDroidSeqnum_ = seqnum;
 
     droidVis_->visualizeFromTelemetry(telem);
+}
+
+void UI::reportMissed() {
+    if(missedRight_ == 0) return;
+    if(millis() - lastMissedReportMs_ < 10000) return;
+    lastMissedReportMs_ = millis();
+    bb::printf("Right remote: %lu packets missed since the last report (\"rss linkstats\" for details)\n", missedRight_);
+    missedRight_ = 0;
 }
 
 void UI::toggleLockFaceButtons() {

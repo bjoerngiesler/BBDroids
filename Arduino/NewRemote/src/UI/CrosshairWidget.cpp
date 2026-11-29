@@ -28,6 +28,8 @@ Result CrosshairWidget::draw() {
         if(drawsFrame_)
             Display::display.rect(x_, y_, x_+width_, y_+height_, frameCol_, false);
         needsFullRedraw_ = false;
+        needsContentsRedraw_ = true;
+        drawnX_ = drawnY_ = -1;   // background is clean, nothing to erase
     }
 
     if(needsContentsRedraw_) {
@@ -43,10 +45,11 @@ Result CrosshairWidget::draw() {
             Display::display.rect(x1, y1, x2, y2, minMaxRectCol_);
         }
 
-        // erase old coord cross
-        horVerToScreen(oldHor_, oldVer_, x, y);
-        Display::display.hline(x_+1, y, width_-2, bgCol_);
-        Display::display.vline(x, y_+1, height_-2, bgCol_);
+        // erase the cross where it was drawn
+        if(drawnX_ >= 0) {
+            Display::display.hline(x_+1, drawnY_, width_-2, bgCol_);
+            Display::display.vline(drawnX_, y_+1, height_-2, bgCol_);
+        }
 
         // center cross in grey
         Display::display.hline(x_+1, y_+height_/2, width_-2, markingCol_);
@@ -56,6 +59,7 @@ Result CrosshairWidget::draw() {
         horVerToScreen(hor_, ver_, x, y);
         Display::display.hline(x_+1, y, width_-2, cursorCol_);
         Display::display.vline(x, y_+1, height_-2, cursorCol_);
+        drawnX_ = x; drawnY_ = y;
 
         oldHor_ = hor_; oldVer_ = ver_;
         oldMinHor_ = minHor_; oldMaxHor_ = maxHor_;
@@ -79,13 +83,15 @@ void CrosshairWidget::setHorVer(uint16_t h, uint16_t v) {
     if(ver_ > maxVer_) {
         maxVer_ = ver_;
     }
-    setNeedsContentsRedraw();
+    bool rectChanged = showsMinMaxRect_ && (minHor_ != oldMinHor_ || maxHor_ != oldMaxHor_ ||
+                                            minVer_ != oldMinVer_ || maxVer_ != oldMaxVer_);
+    uint8_t x, y;
+    horVerToScreen(hor_, ver_, x, y);
+    if(rectChanged || x != drawnX_ || y != drawnY_) setNeedsContentsRedraw();
 }
 
 void CrosshairWidget::setHorVer(float h, float v) {
-    oldHor_ = hor_; oldVer_ = ver_;
     setHorVer(uint16_t((h+1.0)*2048), uint16_t((v+1.0)*2048));
-    setNeedsContentsRedraw();
 }
 
 void CrosshairWidget::horVerToScreen(uint16_t h, uint16_t v, uint8_t& x, uint8_t& y) {

@@ -48,8 +48,9 @@ Result SignalWidget::draw() {
 void BatteryWidget::setLevel(float level) {
     if(!(level > 0)) level = 0;          // also catches NaN
     if(level > 1) level = 1;
-    int p = int(roundf(level * 20)) * 5;
-    if(p != percent_) percent_ = p;
+    // 5% steps with hysteresis: ADC noise around a step boundary made it redraw (several ms over the UART) all the time
+    if(percent_ >= 0 && fabsf(level * 100 - percent_) < 4) return;
+    percent_ = int(roundf(level * 20)) * 5;
 }
 
 Result BatteryWidget::draw() {

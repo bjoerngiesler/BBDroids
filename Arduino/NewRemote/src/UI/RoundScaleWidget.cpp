@@ -8,6 +8,17 @@ RoundScaleWidget::RoundScaleWidget() {
     infinite_ = true;
 }
 
+void RoundScaleWidget::geometry(float angle, int& cx, int& cy, int& ex, int& ey) {
+    int radius = (width_ > height_) ? height_ / 2 : width_ / 2;
+    cx = width_ / 2 + x_;
+    cy = height_ / 2 + y_;
+    // make sure we don't destroy the outline
+    if(radius > 5) radius -= 1;
+    if(radius > 3) radius -= 1;
+    ex = cx + radius*cos(angle);
+    ey = cy + radius*sin(angle);
+}
+
 Result RoundScaleWidget::draw() {
     int x, y, radius;
     if(width_ > height_) {
@@ -24,20 +35,22 @@ Result RoundScaleWidget::draw() {
         Display::display.circle(x, y, radius, frameCol_, false);
         needsFullRedraw_ = false;
         needsContentsRedraw_ = true;
+        drawnEX_ = drawnEY_ = -1;    // background is clean
     }
 
     if(!needsContentsRedraw_) return RES_OK;
 
-    // make sure we don't destroy the outline
-    if(radius > 5) radius -= 1;
-    if(radius > 3) radius -= 1;
-
-    Display::display.line(x, y, x+radius*cos(oldAngle_), y+radius*sin(oldAngle_), bgCol_);
+    int cx, cy, ex, ey;
+    if(drawnEX_ >= 0) Display::display.line(x, y, drawnEX_, drawnEY_, bgCol_);
     if(!infinite_) {
-        Display::display.line(x, y, x+radius*cos(start_), y+radius*sin(start_), markingCol_);
-        Display::display.line(x, y, x+radius*cos(end_), y+radius*sin(end_), markingCol_);
+        geometry(start_, cx, cy, ex, ey);
+        Display::display.line(cx, cy, ex, ey, markingCol_);
+        geometry(end_, cx, cy, ex, ey);
+        Display::display.line(cx, cy, ex, ey, markingCol_);
     }
-    Display::display.line(x, y, x+radius*cos(angle_), y+radius*sin(angle_), cursorCol_);
+    geometry(angle_, cx, cy, ex, ey);
+    Display::display.line(cx, cy, ex, ey, cursorCol_);
+    drawnEX_ = ex; drawnEY_ = ey;
     oldAngle_ = angle_;
     needsContentsRedraw_ = false;
 
@@ -47,7 +60,9 @@ Result RoundScaleWidget::draw() {
 void RoundScaleWidget::setAngle(float angle, bool radians) {
     if(radians) angle_ = angle;
     else angle_ = DEG_TO_RAD*angle;
-    setNeedsContentsRedraw();
+    int cx, cy, ex, ey;
+    geometry(angle_, cx, cy, ex, ey);
+    if(ex != drawnEX_ || ey != drawnEY_) setNeedsContentsRedraw();
 }
 
 void RoundScaleWidget::setStartEndAngle(float start, float end) {

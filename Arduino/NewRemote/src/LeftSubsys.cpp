@@ -30,17 +30,19 @@ Result LeftSubsys::stop() {
 Result LeftSubsys::step() {
     Input::inst.update();
 
-    if(Runloop::runloop.getSequenceNumber() % 4 == 0) {
+    // The screen is drawn in four parts on consecutive cycles: each part every 4th cycle, as before, but no
+    // single cycle draws everything.
+    int part = Runloop::runloop.getSequenceNumber() % 4;
+    if(part == 0) {
         static uint8_t seqnum;
         UI::ui.leftRemoteVis()->visualizeFromInput();
         UI::ui.updateLeftSeqnum(seqnum++);
-        UI::ui.drawGUI();
     }
+    UI::ui.drawGUI(part);
 
     if(transmitter_ == nullptr) return RES_SUBSYS_HW_DEPENDENCY_MISSING;
     //bb::printf("Updating transmitter in left\n");
     Input::inst.updateTransmitter(transmitter_);
-    //bb::printf("Updating transmitter in left done\n");
 
     LRBase::step();
 

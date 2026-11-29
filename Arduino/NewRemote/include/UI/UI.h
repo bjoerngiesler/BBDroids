@@ -56,7 +56,7 @@ public:
 
     void setNeedsMenuRebuild(bool yesno = true) { needsMenuRebuild_ = yesno; }
     void populateMenus();
-    void drawGUI();
+    void drawGUI(int part = -1);   //!< part 0..3: a quarter of the screen, -1: all
     void drawScreensaver();
 
     void setTopTitle(const String& title);
@@ -134,6 +134,9 @@ protected:
     bool needsMenuRebuild_, needsScreensaverRedraw_;
 
     uint8_t lastRightSeqnum_, lastDroidSeqnum_;
+    NodeAddr lastDroidAddr_;                        // telemetry seqnums only compare within one sender
+    unsigned long missedRight_ = 0, lastMissedReportMs_ = 0;
+    void reportMissed();                            // summary of missed right-remote packets, at most every 10 s
 };
 
 #endif // UI_H

@@ -29,8 +29,8 @@ static const char *HELP =
 "\tlist                                 List all stored protocols\n"\
 "\tcreate <type>                        Shutdown current protocol (if not interremote) and create new of type <type> (X/E/B/U/S/D/d)\n"\
 "\tload {current|inter} <name>          Shutdown current protocol and load the named one\n"\
-"\tstore {current|inter} <name>         Store current protocol under the given name\n"\
-"\terase {all|<name>}                   Erase storage under the given name\n"\
+"\tstore {current|inter} <name>         Store current protocol under the given name (written to flash)\n"\
+"\terase {all|<name>}                   Erase storage under the given name (written to flash)\n"\
 "\tdiscover {current|inter}             Run discovery on current\n"\
 "\tinfo {current|inter}                 Print information on the given protocol (paired nodes, etc)\n"\
 "\tpair {current|inter} {<name>|<addr>} Pair the given protocol with the given name/addr (must have been discovered earlier)\n"
@@ -42,7 +42,7 @@ static const char *HELP =
 "\tparams load                          Load all parameters from flash (unsaved changes are lost)\n"\
 "\twifi                                 Show radio state (Wi-Fi mode, channel, power save, ESP-NOW peers)\n"\
 "\twifi scan                            List visible Wi-Fi networks with signal strength\n"\
-"\twifi ps {on|off}                     Wi-Fi modem sleep on (default) or off, not stored\n"\
+"\twifi ps {on|off}                     Wi-Fi modem sleep on or off (default) = parameter wifi.powerSave\n"\
 "\twifi txpower <dBm>                   Maximum Wi-Fi/ESP-NOW TX power (2..20 dBm) = parameter wifi.txPower\n"\
 "\tlinkstats                            Right remote link: packets received/missed since the last call\n"\
 "\tparams query {current|inter} {<name>|<addr>} [<group>]\n"\
@@ -138,10 +138,12 @@ static bool udpNetworkSetup(MUDPProtocol& proto) {
         }
         bb::printf("Joining WiFi \"%s\"...", BBR_WIFI_SSID);
         WiFi.mode(WIFI_STA);
+        RemoteSubsys::inst.applyRadioParams();   // before associating, e.g. reduced TX power
+        WiFi.disconnect();   // a previous attempt may still be running ("sta is connecting, cannot set config")
         WiFi.begin(BBR_WIFI_SSID, BBR_WIFI_PASSWORD);
         for(int i=0; i<150 && WiFi.status() != WL_CONNECTED; i++) delay(100);
         if(WiFi.status() != WL_CONNECTED) {
-            bb::printf(" failed (status %d)\n", WiFi.status());
+            bb::printf(" failed (status %d), still trying in the background\n", WiFi.status());
             return false;
         }
         bb::printf(" connected, IP %s\n", WiFi.localIP().toString().c_str());
@@ -175,6 +177,17 @@ Result RemoteSubsys::initialize() {
     ProtocolFactory::setMemoryWriteFunction(memoryWrite);
     Protocol::setTransmitFrequencyHz(25);
 
+    // Radio parameters are needed before the protocols start Wi-Fi (e.g. a board that can't associate at full
+    // TX power), so register and load them first. start() loads all groups again once all are registered.
+    ParameterRegistry::global().setStorageFunctions(paramRead, paramWrite);
+    ParameterRegistry::global().group("wifi").add("txPower", wifiTxPowerDbm_).range(2, 20)
+        .help("Max Wi-Fi/ESP-NOW TX power in dBm")
+        .onChange([this](bb::rmt::Parameter&, bb::rmt::Parameter::Source) { lastTxPowerCheckMs_ = 0; });
+    ParameterRegistry::global().group("wifi").add("powerSave", wifiPowerSave_).range(0, 1)
+        .help("Wi-Fi modem sleep: 0 = off (reliable broadcast/ESP-NOW), 1 = on")
+        .onChange([this](bb::rmt::Parameter&, bb::rmt::Parameter::Source) { lastTxPowerCheckMs_ = 0; });
+    ParameterRegistry::global().load(false);
+
     interremote_ = nullptr;
     current_ = nullptr;
 
@@ -190,7 +203,7 @@ Result RemoteSubsys::initialize() {
         }
         if(interremote_->nodeName().empty()) {
             bb::printf("Initializing interremote protocol at 0x%x\n", interremote_);
-            interremote_->init(isLeftRemote ? "LeftRemote" : "RightRemote");
+            interremote_->init(isLeftRemote ? "L Remote" : "R Remote");
         } else {
             bb::printf("Interremote protocol init already failed during loading, not retrying\n");
         }
@@ -203,6 +216,11 @@ Result RemoteSubsys::initialize() {
         if(current_ == nullptr) {
             bb::printf("Loading failed, using interremote\n");
             current_ = interremote_;
+            bb::rmt::ProtocolDescription d;
+            if(ProtocolFactory::describeStoredProtocol(ProtocolFactory::lastUsedProtocolName(), d) && d.type == MONACO_UDP) {
+                pendingLoadName_ = ProtocolFactory::lastUsedProtocolName();
+                bb::printf("Will load \"%s\" once Wi-Fi is connected\n", pendingLoadName_.c_str());
+            }
         }
     } else {
         bb::printf("Last stored protocol is interremote, so just using that.\n");
@@ -232,7 +250,6 @@ Result RemoteSubsys::initialize() {
 
     // Parameters: stored in NVS, one entry per group (see paramRead/paramWrite), loaded in start() once all
     // groups (Display, Input) are registered.
-    ParameterRegistry::global().setStorageFunctions(paramRead, paramWrite);
     {
         ParameterGroup& g = ParameterRegistry::global().group("remote");
         auto apply = [this](bb::rmt::Parameter&, bb::rmt::Parameter::Source) { applyButtonParams(); };
@@ -245,9 +262,6 @@ Result RemoteSubsys::initialize() {
             .help("0..3 = Button 1..4, 4 = Joy, 8 = none").onChange(apply);
     }
 
-    ParameterRegistry::global().group("wifi").add("txPower", wifiTxPowerDbm_).range(2, 20)
-        .help("Max Wi-Fi/ESP-NOW TX power in dBm")
-        .onChange([this](bb::rmt::Parameter&, bb::rmt::Parameter::Source) { lastTxPowerCheckMs_ = 0; });
 
     initialized_ = true;
 
@@ -281,6 +295,7 @@ bool RemoteSubsys::store() {
 }
 
 Protocol* RemoteSubsys::createProtocol(ProtocolType type) {
+    pendingLoadName_.clear();
     if(type == interremote_->protocolType()) {
         return nullptr;
     }
@@ -338,16 +353,41 @@ std::string RemoteSubsys::nextProtocolName() {
 
 
 
+// Apply wifi.txPower and wifi.powerSave if Wi-Fi runs (no-op otherwise). Protocols (re)starting Wi-Fi get full
+// power and modem sleep, so this is called once a second from step() and right after starting Wi-Fi.
+void RemoteSubsys::applyRadioParams() {
+    int8_t q = 0;
+    if(esp_wifi_get_max_tx_power(&q) == ESP_OK && (q != appliedTxQ_ || appliedTxDbm_ != wifiTxPowerDbm_)) {
+        if(esp_wifi_set_max_tx_power(wifiTxPowerDbm_ * 4) == ESP_OK && esp_wifi_get_max_tx_power(&appliedTxQ_) == ESP_OK) {
+            appliedTxDbm_ = wifiTxPowerDbm_;
+            if(appliedTxQ_ != q) bb::printf("Wi-Fi TX power set to %.2f dBm\n", appliedTxQ_ / 4.0);
+        }
+    }
+    // Protocols (re)starting Wi-Fi get the default modem sleep -- apply wifi.powerSave.
+    wifi_ps_type_t ps, want = wifiPowerSave_ ? WIFI_PS_MIN_MODEM : WIFI_PS_NONE;
+    if(esp_wifi_get_ps(&ps) == ESP_OK && ps != want) {
+        if(esp_wifi_set_ps(want) == ESP_OK) bb::printf("Wi-Fi power save %s\n", wifiPowerSave_ ? "on" : "off");
+    }
+}
+
 Result RemoteSubsys::step() {
     if(interremote_ == nullptr) return RES_SUBSYS_HW_DEPENDENCY_MISSING;
     // Protocols (re)start Wi-Fi at full power -- re-apply wifi.txPower once a second if it differs.
     if(lastTxPowerCheckMs_ == 0 || millis() - lastTxPowerCheckMs_ > 1000) {
         lastTxPowerCheckMs_ = millis();
-        int8_t q = 0;
-        if(esp_wifi_get_max_tx_power(&q) == ESP_OK && (q != appliedTxQ_ || appliedTxDbm_ != wifiTxPowerDbm_)) {
-            if(esp_wifi_set_max_tx_power(wifiTxPowerDbm_ * 4) == ESP_OK && esp_wifi_get_max_tx_power(&appliedTxQ_) == ESP_OK) {
-                appliedTxDbm_ = wifiTxPowerDbm_;
-                if(appliedTxQ_ != q) bb::printf("Wi-Fi TX power set to %.2f dBm\n", appliedTxQ_ / 4.0);
+        applyRadioParams();
+        // A UDP protocol that couldn't load at boot: load it once Wi-Fi is up, keep the station trying.
+        if(!pendingLoadName_.empty()) {
+            if(WiFi.status() == WL_CONNECTED) {
+                std::string name = pendingLoadName_;
+                pendingLoadName_.clear();
+                bb::printf("Wi-Fi connected, loading \"%s\"\n", name.c_str());
+                Runloop::runloop.excuseOverrun();
+                if(loadCurrent(name) == false) bb::printf("Loading \"%s\" failed\n", name.c_str());
+            } else if(millis() - lastWifiRetryMs_ > 30000 && WiFi.status() != WL_IDLE_STATUS) {
+                lastWifiRetryMs_ = millis();
+                WiFi.disconnect();
+                WiFi.begin(BBR_WIFI_SSID, BBR_WIFI_PASSWORD);   // non-blocking; status is checked above
             }
         }
     }
@@ -385,14 +425,15 @@ Result RemoteSubsys::handleConsoleCommand(const std::vector<String>& words, Cons
     if(words[0] == "erase") {
         if(words.size() != 2) return RES_CMD_INVALID_ARGUMENT_COUNT;
 
+        // Committed right away, like pairing changes -- only on explicit commands, so nothing writes flash cyclically.
         if(words[1] == "all") {
-            if(ProtocolFactory::eraseAll() == true) {
+            if(ProtocolFactory::eraseAll() == true && ProtocolFactory::commit() == true) {
                 return RES_OK;
             } else {
                 return RES_SUBSYS_HW_DEPENDENCY_MISSING;
             }
         } else {
-            if(ProtocolFactory::eraseProtocol(words[1].c_str()) == true) {
+            if(ProtocolFactory::eraseProtocol(words[1].c_str()) == true && ProtocolFactory::commit() == true) {
                 return RES_OK;
             } else {
                 return RES_SUBSYS_HW_DEPENDENCY_MISSING;
@@ -440,7 +481,7 @@ Result RemoteSubsys::handleConsoleCommand(const std::vector<String>& words, Cons
             return RES_SUBSYS_RESOURCE_NOT_AVAILABLE;
         }
 
-        if(ProtocolFactory::storeProtocol(name.c_str(), proto) == true) return RES_OK;
+        if(ProtocolFactory::storeProtocol(name.c_str(), proto) == true && ProtocolFactory::commit() == true) return RES_OK;
 
         return RES_CMD_FAILURE;
     }
@@ -570,10 +611,10 @@ Result RemoteSubsys::handleConsoleCommand(const std::vector<String>& words, Cons
 
     if(words[0] == "wifi" && words.size() == 3 && words[1] == "ps") {
         // Modem sleep makes the station receive multicast/broadcast only at DTIM beacons -- for testing.
-        wifi_ps_type_t ps = words[2] == "off" ? WIFI_PS_NONE : WIFI_PS_MIN_MODEM;
-        esp_err_t err = esp_wifi_set_ps(ps);
-        if(err != ESP_OK) { stream->printf("esp_wifi_set_ps: %s\n", esp_err_to_name(err)); return RES_CMD_FAILURE; }
-        stream->printf("Power save %s.\n", ps == WIFI_PS_NONE ? "off" : "min modem");
+        if(words[2] != "on" && words[2] != "off") return RES_CMD_INVALID_ARGUMENT;
+        wifiPowerSave_ = words[2] == "on" ? 1 : 0;   // the wifi.powerSave parameter; step() applies it
+        lastTxPowerCheckMs_ = 0;
+        stream->printf("Power save %s (\"params save\" keeps it).\n", words[2].c_str());
         return RES_OK;
     }
 
@@ -589,8 +630,8 @@ Result RemoteSubsys::handleConsoleCommand(const std::vector<String>& words, Cons
 
     if(words[0] == "wifi") {
         int8_t txq = 0;
-        esp_wifi_get_max_tx_power(&txq);
-        stream->printf("Max TX power %.2f dBm\n", txq / 4.0);
+        if(esp_wifi_get_max_tx_power(&txq) == ESP_OK) stream->printf("Max TX power %.2f dBm\n", txq / 4.0);
+        else stream->printf("Max TX power n/a (Wi-Fi off), wifi.txPower = %d dBm\n", wifiTxPowerDbm_);
         wifi_mode_t mode = WIFI_MODE_NULL;
         esp_wifi_get_mode(&mode);
         uint8_t primary = 0; wifi_second_chan_t second = WIFI_SECOND_CHAN_NONE;
@@ -598,13 +639,16 @@ Result RemoteSubsys::handleConsoleCommand(const std::vector<String>& words, Cons
         wifi_ps_type_t ps = WIFI_PS_NONE;
         esp_wifi_get_ps(&ps);
         esp_now_peer_num_t peers = {0, 0};
-        esp_err_t peerErr = esp_now_get_peer_num(&peers);
+        bool espnowInUse = (current_ != nullptr && current_->protocolType() == MONACO_ESPNOW) ||
+                           (interremote_ != nullptr && interremote_->protocolType() == MONACO_ESPNOW);
+        esp_err_t peerErr = espnowInUse ? esp_now_get_peer_num(&peers) : ESP_ERR_ESPNOW_NOT_INIT;
         const char* modes[] = {"NULL", "STA", "AP", "AP_STA"};
         const char* pss[] = {"none", "min modem", "max modem"};
         stream->printf("Wi-Fi mode %s, channel %u, power save %s, MAC %s, STA status %d\n",
                        mode <= WIFI_MODE_APSTA ? modes[mode] : "?", primary, ps <= WIFI_PS_MAX_MODEM ? pss[ps] : "?",
                        WiFi.macAddress().c_str(), (int)WiFi.status());
         if(peerErr == ESP_OK) stream->printf("ESP-NOW peers: %d (%d encrypted)\n", peers.total_num, peers.encrypt_num);
+        else if(!espnowInUse) stream->printf("ESP-NOW: not in use\n");
         else stream->printf("ESP-NOW: %s\n", esp_err_to_name(peerErr));
         return RES_OK;
     }
@@ -643,6 +687,7 @@ void RemoteSubsys::setCurrentChangedCB(std::function<void(Protocol*)> currentCha
 }
 
 bool RemoteSubsys::loadCurrent(const std::string& name) {
+    pendingLoadName_.clear();   // an explicit load replaces a load still waiting for Wi-Fi
     Protocol *proto;
     if(name == INTERREMOTE_PROTOCOL_NAME) proto = interremote_;
     else proto = ProtocolFactory::loadProtocol(name.c_str());

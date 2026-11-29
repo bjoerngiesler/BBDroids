@@ -35,5 +35,8 @@ protected:
     uint16_t oldMinHor_, oldMaxHor_, oldMinVer_, oldMaxVer_;
     bool showsMinMaxRect_;
     uint16_t minMaxRectCol_;
+    // Screen position of the cross as drawn (-1: nothing drawn since the last full redraw). Redraw only when
+    // the pixel position changes -- the stick's noise otherwise redraws (and flickers) every frame.
+    int16_t drawnX_ = -1, drawnY_ = -1;
 };
 #endif
