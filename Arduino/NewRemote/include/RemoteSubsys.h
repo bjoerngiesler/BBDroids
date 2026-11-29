@@ -37,6 +37,8 @@ public:
     bool loadCurrent(const std::string& name);
 
     void protocolPairedCB(Protocol* proto, const NodeDescription& node);
+    void protocolPairingChanged(Protocol* proto, const NodeDescription& node, bool paired);
+    void attachStorageCallbacks(Protocol* proto);
 
     //! Set a function button's mode and whether it does incremental rotation (at most one button does), apply it
     //! to Input, and store it. For buttons 1..4 and Joy.

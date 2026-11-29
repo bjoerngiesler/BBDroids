@@ -904,9 +904,17 @@ void UI::updateLeftSeqnum(uint8_t seqnum) {
     // No bar for our own link any more; the bottom bar shows the protocol instead.
 }
 
+UI::LinkStats UI::rightLinkStats(bool reset) {
+    LinkStats s = rightStats_;
+    if(reset) { rightStats_ = LinkStats(); rightStats_.sinceMs = millis(); }
+    return s;
+}
+
 void UI::updateRightSeqnum(uint8_t seqnum) {
     unsigned long diff = WRAPPEDDIFF(seqnum, lastRightSeqnum_, 8);
+    rightStats_.received++;
     if(diff>1) {
+        rightStats_.missed += diff-1;
         Console::console.printfBroadcast("Seqnum expected: %d, received: %d, missed %d\n", lastRightSeqnum_+1, seqnum, diff-1);
     }
     lastRightSeqnum_ = seqnum;

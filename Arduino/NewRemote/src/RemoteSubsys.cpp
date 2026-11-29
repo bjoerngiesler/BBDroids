@@ -1,4 +1,5 @@
 #include "RemoteSubsys.h"
+#include "UI/UI.h"
 #include "BuilderID.h"
 #include "Secrets.h"
 #include <WiFi.h>
@@ -14,7 +15,12 @@ using namespace bb::rmt;
 RemoteSubsys RemoteSubsys::inst;
 
 const std::string RemoteSubsys::INTERREMOTE_PROTOCOL_NAME = "default";
-static const ProtocolType INTERREMOTE_PROTOCOL_TYPE = MONACO_XBEE;  // the interremote protocol is always Monaco/XBee, for now
+// Type of a newly created interremote protocol ("default"); an existing stored "default" is loaded as it is.
+// Override with -DINTERREMOTE_TYPE=\'E\' (ESP-NOW) or \'U\' (UDP) in platformio.ini.
+#if !defined(INTERREMOTE_TYPE)
+#define INTERREMOTE_TYPE 'X'
+#endif
+static const ProtocolType INTERREMOTE_PROTOCOL_TYPE = ProtocolType(INTERREMOTE_TYPE);
 static const char* STORAGE_NAMESPACE = "rss";
 
 static const char *HELP = 
@@ -35,6 +41,9 @@ static const char *HELP =
 "\tparams save                          Save all parameters to flash\n"\
 "\tparams load                          Load all parameters from flash (unsaved changes are lost)\n"\
 "\twifi                                 Show radio state (Wi-Fi mode, channel, power save, ESP-NOW peers)\n"\
+"\twifi scan                            List visible Wi-Fi networks with signal strength\n"\
+"\twifi ps {on|off}                     Wi-Fi modem sleep on (default) or off, not stored\n"\
+"\tlinkstats                            Right remote link: packets received/missed since the last call\n"\
 "\tparams query {current|inter} {<name>|<addr>} [<group>]\n"\
 "\t                                     Retrieve and list the parameters of a paired node over the network\n"\
 "\tparams rset {current|inter} {<name>|<addr>} <group> <param> <value>\n"\
@@ -181,7 +190,6 @@ Result RemoteSubsys::initialize() {
         if(interremote_->nodeName().empty()) {
             bb::printf("Initializing interremote protocol at 0x%x\n", interremote_);
             interremote_->init(isLeftRemote ? "LeftRemote" : "RightRemote");
-            interremote_->setPairingCallback([this](Protocol* p,const NodeDescription& n) {this->protocolPairedCB(p, n);});
         } else {
             bb::printf("Interremote protocol init already failed during loading, not retrying\n");
         }
@@ -209,6 +217,9 @@ Result RemoteSubsys::initialize() {
             return RES_SUBSYS_HW_DEPENDENCY_MISSING;
         }
     }
+
+    attachStorageCallbacks(interremote_);
+    if(current_ != interremote_) attachStorageCallbacks(current_);
 
     interremote_->setBuilderId(BUILDER_ID);
     interremote_->setStationId(0);
@@ -278,7 +289,7 @@ Protocol* RemoteSubsys::createProtocol(ProtocolType type) {
     current_ = proto;
     current_->init(isLeftRemote ? "LeftRemote" : "RightRemote");
     current_->setStorageName(nextProtocolName());
-    current_->setPairingCallback([this](Protocol* p,const NodeDescription& n) {this->protocolPairedCB(p, n);});
+    attachStorageCallbacks(current_);
 
     if(currentChangedCB_ != nullptr) {
         currentChangedCB_(current_);
@@ -398,7 +409,8 @@ Result RemoteSubsys::handleConsoleCommand(const std::vector<String>& words, Cons
                 if(current_ == interremote_) { stream->printf("not deleting, the old one is the interremote_\n"); }
             }
             current_ = proto;
-            
+            attachStorageCallbacks(current_);
+
             if(currentChangedCB_ != nullptr) currentChangedCB_(current_);
         } else {
             stream->printf("Changing inter currently not implemented\n");
@@ -519,6 +531,41 @@ Result RemoteSubsys::handleConsoleCommand(const std::vector<String>& words, Cons
         }
     }
 
+    if(words[0] == "linkstats") {
+        // right remote -> left remote control packets since the last call (left remote only)
+        UI::LinkStats s = UI::ui.rightLinkStats(true);
+        float secs = (millis() - s.sinceMs) / 1000.0f;
+        unsigned long total = s.received + s.missed;
+        stream->printf("Right remote link: %lu received, %lu missed (%.1f%% loss) in %.1f s = %.1f packets/s\n",
+                       s.received, s.missed, total ? 100.0f * s.missed / total : 0.0f, secs, secs > 0 ? s.received / secs : 0.0f);
+        return RES_OK;
+    }
+
+    if(words[0] == "wifi" && words.size() == 2 && words[1] == "scan") {
+        // Visible networks with signal strength -- to compare the radios/antennas of two remotes side by side.
+        bb::Runloop::runloop.excuseOverrun();
+        if(WiFi.getMode() == WIFI_MODE_NULL) WiFi.mode(WIFI_STA);
+        // a running connection attempt blocks scanning -- cancel it (a UDP protocol will have to reconnect)
+        if(WiFi.status() != WL_CONNECTED) { WiFi.disconnect(); delay(100); }
+        int n = WiFi.scanNetworks();
+        if(n < 0) { stream->printf("Scan failed (%d).\n", n); return RES_CMD_FAILURE; }
+        stream->printf("%d networks:\n", n);
+        for(int i=0; i<n; i++) {
+            stream->printf("  %-24s ch %2d  RSSI %4d dBm\n", WiFi.SSID(i).c_str(), WiFi.channel(i), WiFi.RSSI(i));
+        }
+        WiFi.scanDelete();
+        return RES_OK;
+    }
+
+    if(words[0] == "wifi" && words.size() == 3 && words[1] == "ps") {
+        // Modem sleep makes the station receive multicast/broadcast only at DTIM beacons -- for testing.
+        wifi_ps_type_t ps = words[2] == "off" ? WIFI_PS_NONE : WIFI_PS_MIN_MODEM;
+        esp_err_t err = esp_wifi_set_ps(ps);
+        if(err != ESP_OK) { stream->printf("esp_wifi_set_ps: %s\n", esp_err_to_name(err)); return RES_CMD_FAILURE; }
+        stream->printf("Power save %s.\n", ps == WIFI_PS_NONE ? "off" : "min modem");
+        return RES_OK;
+    }
+
     if(words[0] == "wifi") {
         wifi_mode_t mode = WIFI_MODE_NULL;
         esp_wifi_get_mode(&mode);
@@ -590,6 +637,7 @@ bool RemoteSubsys::loadCurrent(const std::string& name) {
         if(current_ == interremote_) { bb::printf("not deleting, the old one is the interremote_\n"); }
     }
     current_ = proto;
+    attachStorageCallbacks(current_);
             
     if(currentChangedCB_ != nullptr) currentChangedCB_(current_);
 
@@ -607,21 +655,34 @@ bool RemoteSubsys::loadCurrent(const std::string& name) {
     return true;
 }
 
+// Pairings and unpairings -- ours or the other node's -- are saved right away, for every protocol we use. Call
+// whenever a protocol becomes interremote_ or current_ (created, or loaded from storage).
+void RemoteSubsys::attachStorageCallbacks(Protocol* proto) {
+    if(proto == nullptr) return;
+    proto->setPairingCallback([this](Protocol* p, const NodeDescription& n) { protocolPairingChanged(p, n, true); });
+    proto->setUnpairingCallback([this](Protocol* p, const NodeDescription& n) { protocolPairingChanged(p, n, false); });
+}
+
 void RemoteSubsys::protocolPairedCB(Protocol* proto, const NodeDescription& node) {
+    protocolPairingChanged(proto, node, true);
+}
+
+void RemoteSubsys::protocolPairingChanged(Protocol* proto, const NodeDescription& node, bool paired) {
+    const char* what = paired ? "paired" : "unpaired";
     if(proto == interremote_) {
-        bb::printf("New node paired with interremote: %s\n", node.addr.toString().c_str());
+        bb::printf("Node %s %s on interremote, storing\n", node.addr.toString().c_str(), what);
         storeInterremote();
         ProtocolFactory::commit();
     } else if(proto == current_) {
-        bb::printf("New node paired with current: %s\n", node.addr.toString().c_str());
+        bb::printf("Node %s %s on current, storing\n", node.addr.toString().c_str(), what);
         if(current_->storageName() == "") {
             bb::printf("Can't store current as storage name is \"\"\n");
         } else {
             storeCurrent(current_->storageName());
             ProtocolFactory::commit();
-        }   
+        }
     } else {
-        bb::printf("Received pairing CB from protocol %x, which is neither current nor inter - ignoring\n", proto);
+        bb::printf("Pairing change on protocol %x, which is neither current nor inter - ignoring\n", proto);
     }
 }
 

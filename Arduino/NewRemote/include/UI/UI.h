@@ -90,6 +90,9 @@ public:
 
     void updateLeftSeqnum(uint8_t seqnum);
     void updateRightSeqnum(uint8_t seqnum);
+    //! Packets received from / missed on the right remote link since the last reset of the counters.
+    struct LinkStats { unsigned long received = 0, missed = 0, sinceMs = 0; };
+    LinkStats rightLinkStats(bool reset);
     void visualizeFromTelemetry(Protocol* proto, const NodeAddr& addr, uint8_t seqnum, const Telemetry& telem);
 
     void toggleLockFaceButtons();
@@ -119,6 +122,7 @@ protected:
     shared_ptr<ProtocolIconWidget> protocolIcon_;   // bottom bar, first slot
     shared_ptr<SignalWidget> rightSignal_, droidSignal_;
     shared_ptr<BatteryWidget> battery_;
+    LinkStats rightStats_;
     shared_ptr<RotaWidget> mainVis_;
     shared_ptr<RemoteVisWidget> remoteVisL_, remoteVisR_;
     shared_ptr<DroidVisWidget> droidVis_;

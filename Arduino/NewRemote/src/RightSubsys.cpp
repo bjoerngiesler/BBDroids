@@ -20,6 +20,12 @@ Result RightSubsys::stop() {
 }
 
 Result RightSubsys::step() {
+    // Follow changes of the current protocol (create/load at runtime), not just the one at boot.
+    if(currentProto_ != nullptr && currentProto_ != RemoteSubsys::inst.currentProtocol()) {
+        bb::printf("Current protocol changed\n");
+        currentProto_ = nullptr;
+        transmitter_ = nullptr;
+    }
     if(currentProto_ == nullptr) {
         currentProto_ = RemoteSubsys::inst.currentProtocol();
         if(currentProto_ == nullptr) {

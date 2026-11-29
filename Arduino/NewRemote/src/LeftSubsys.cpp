@@ -99,7 +99,7 @@ void LeftSubsys::dataReceivedCB(const NodeAddr& addr, uint8_t seqnum, const void
     if(transmitter_ == nullptr) return;
     if(RemoteSubsys::inst.interremoteProtocol() == nullptr) return;
     ProtocolType type = RemoteSubsys::inst.interremoteProtocol()->protocolType();
-    if(type != MONACO_XBEE) {
+    if(type != MONACO_XBEE && type != MONACO_ESPNOW && type != MONACO_UDP && type != MONACO_BLE) {   // all carry MControlPacket
         bb::printf("Can't forward or visualize packets from protocol %c!\n", type);
         return;
     }
