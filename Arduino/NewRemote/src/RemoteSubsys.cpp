@@ -26,6 +26,17 @@ static const ProtocolType INTERREMOTE_PROTOCOL_TYPE = ProtocolType(INTERREMOTE_T
 // polled often: the retry normally comes with its COMEALIVE (LeftSubsys::nodeCameAlive), this is the fallback.
 static const unsigned long RIGHT_SYNC_RETRY_MS = 5UL * 60 * 1000;
 
+// "xbee", "espnow", "ble", "udp" or their letters; INVALID_PROTOCOL otherwise.
+static ProtocolType satBridgeType(String w) {
+    w.toLowerCase();
+    if(w == "x" || w == "xbee") return MONACO_XBEE;
+    if(w == "e" || w == "espnow") return MONACO_ESPNOW;
+    if(w == "b" || w == "ble") return MONACO_BLE;
+    if(w == "u" || w == "udp") return MONACO_UDP;
+    return INVALID_PROTOCOL;
+}
+
+
 static const char* STORAGE_NAMESPACE = "rss";
 
 static const char *HELP = 
@@ -690,13 +701,7 @@ Result RemoteSubsys::handleConsoleCommand(const std::vector<String>& words, Cons
 
     if(words[0] == "satbridge") {
         if(words.size() != 2 && words.size() != 3) return RES_CMD_INVALID_ARGUMENT_COUNT;
-        String w = words[1];
-        w.toLowerCase();
-        ProtocolType t = INVALID_PROTOCOL;
-        if(w == "x" || w == "xbee") t = MONACO_XBEE;
-        else if(w == "e" || w == "espnow") t = MONACO_ESPNOW;
-        else if(w == "b" || w == "ble") t = MONACO_BLE;
-        else if(w == "u" || w == "udp") t = MONACO_UDP;
+        ProtocolType t = satBridgeType(words[1]);
         if(t == INVALID_PROTOCOL) { stream->printf("Protocol: xbee, espnow, ble or udp.\n"); return RES_CMD_INVALID_ARGUMENT; }
         uint8_t channel = words.size() == 3 ? atoi(words[2].c_str()) : 0;
         runSatBridge(t, channel, stream);   // only returns if it couldn't start
@@ -843,54 +848,98 @@ void RemoteSubsys::attachStorageCallbacks(Protocol* proto) {
     });
 }
 
-bool RemoteSubsys::runSatBridge(ProtocolType type, uint8_t channel, ConsoleStream* stream) {
+// The radio for the bridge: the current or interremote protocol if it has the type, else a stored one of that
+// type (it brings its settings, e.g. the XBee channel of that network), else a new one. Then the channel.
+Protocol* RemoteSubsys::satBridgeProtocol(ProtocolType type, uint8_t channel, String& why) {
     Protocol* p = nullptr;
     if(current_ != nullptr && current_->protocolType() == type) p = current_;
     else if(interremote_ != nullptr && interremote_->protocolType() == type) p = interremote_;
     else {
         Runloop::runloop.excuseOverrun();
-        // A stored protocol of that type brings its settings (e.g. the XBee channel of that network).
         for(auto& name: ProtocolFactory::storedProtocolNames()) {
             bb::rmt::ProtocolDescription d;
             if(!ProtocolFactory::describeStoredProtocol(name, d) || d.type != type) continue;
-            stream->printf("Loading stored protocol \"%s\"...\n", name.c_str());
+            bb::printf("Loading stored protocol \"%s\"...\n", name.c_str());
             p = ProtocolFactory::loadProtocol(name);
             if(p != nullptr) break;
         }
         if(p == nullptr) {
-            stream->printf("Setting up %s...\n", protocolTypeName(type));
+            bb::printf("Setting up %s...\n", protocolTypeName(type));
             p = ProtocolFactory::getOrCreateProtocol(type);
             if(p != nullptr && p->nodeName().empty() && !p->init(isLeftRemote ? "LeftBridge" : "RightBridge")) p = nullptr;
         }
     }
-    if(p == nullptr) { stream->printf("Could not set up %s, staying in normal mode.\n", protocolTypeName(type)); return false; }
-    if(channel != 0) {
+    if(p == nullptr) { why = String("could not set up ") + protocolTypeName(type); return nullptr; }
+    if(channel != 0 && channel != p->currentChannel()) {
         if(!p->supportsChannelChange() || !p->setChannel(channel)) {
-            stream->printf("Can't switch %s to channel %d, staying in normal mode.\n", protocolTypeName(type), channel);
-            return false;
+            why = String("can't switch ") + protocolTypeName(type) + " to channel " + String(channel);
+            return nullptr;
         }
     }
+    return p;
+}
 
-    static bb::rmt::SatBridge* bridge = nullptr;
-    bridge = new bb::rmt::SatBridge((MProtocol*)p, &Serial);
-    if(!bridge->begin()) { stream->printf("Could not start the bridge, staying in normal mode.\n"); delete bridge; bridge = nullptr; return false; }
+bool RemoteSubsys::runSatBridge(ProtocolType type, uint8_t channel, ConsoleStream* stream) {
+    String why;
+    Protocol* p = satBridgeProtocol(type, channel, why);
+    if(p == nullptr) { stream->printf("Sat Bridge: %s, staying in normal mode.\n", why.c_str()); return false; }
 
-    // Text outside [...] lines is ignored by MSatProtocol, so these messages don't disturb the other end.
-    stream->printf("Sat Bridge mode: %s <-> USB serial. The remote stays in this mode until it is power cycled.\n", protocolTypeName(type));
-    String title = String("Sat Bridge\n") + protocolTypeName(type);
-    if(isLeftRemote) UI::ui.showMessage(title, 0, Display::YELLOW);
+    bb::rmt::SatBridge* bridge = new bb::rmt::SatBridge((MProtocol*)p, &Serial);
+    if(!bridge->begin()) { stream->printf("Could not start the bridge, staying in normal mode.\n"); delete bridge; return false; }
+
+    // From here on the runloop doesn't run: no console, no UI, no transmitting of our own. Commands still come
+    // in as text lines on the serial side (outside [...] lines): "rss satbridge <radio> [<channel>]" switches
+    // radios -- the Transmitter app sends it on every connect. Text outside [...] lines is ignored by
+    // MSatProtocol, so our messages don't disturb the other end. The app waits for "Sat Bridge mode" or
+    // "SatBridge:" (BBRemotes MSatProtocol::startRemoteBridge()) -- keep these texts.
+    ProtocolType reqType = INVALID_PROTOCOL;
+    uint8_t reqChannel = 0;
+    bool request = false;
+    auto announce = [&]() {
+        bb::printf("Sat Bridge mode: %s <-> USB serial. The remote stays in this mode until it is power cycled.\n", protocolTypeName(type));
+        if(isLeftRemote) UI::ui.showMessage(String("Sat Bridge\n") + protocolTypeName(type), 0, Display::YELLOW);
+    };
+    auto onText = [&](const std::string& line) {
+        std::vector<String> w;
+        String cur;
+        for(char c: line) { if(c == ' ' || c == '\t') { if(cur.length()) { w.push_back(cur); cur = ""; } } else cur += c; }
+        if(cur.length()) w.push_back(cur);
+        if(!w.empty() && w[0] == "rss") w.erase(w.begin());
+        if(w.size() < 2 || w.size() > 3 || w[0] != "satbridge") return;   // anything else: ignored
+        ProtocolType t = satBridgeType(w[1]);
+        if(t == INVALID_PROTOCOL) { bb::printf("Sat Bridge: unknown radio \"%s\"\n", w[1].c_str()); return; }
+        uint8_t ch = w.size() == 3 ? atoi(w[2].c_str()) : 0;
+        if(t == type && (ch == 0 || ch == p->currentChannel())) { announce(); return; }   // already: confirm again
+        reqType = t; reqChannel = ch; request = true;
+        bridge->end();   // step() returns right away; the switch happens below
+    };
+    bridge->setTextLineCallback(onText);
+    announce();
 
     unsigned long lastStats = millis(), lastRadio = 0;
-    while(true) {   // the runloop doesn't run anymore: no console, no UI, no transmitting of our own
+    while(true) {
         bridge->step();
+        if(request) {
+            request = false;
+            delete bridge;
+            String why;
+            Protocol* np = satBridgeProtocol(reqType, reqChannel, why);
+            if(np != nullptr) { p = np; type = reqType; }
+            else bb::printf("Sat Bridge: %s, staying on %s\n", why.c_str(), protocolTypeName(type));
+            bridge = new bb::rmt::SatBridge((MProtocol*)p, &Serial);
+            if(!bridge->begin()) bb::printf("Sat Bridge: could not start on %s\n", protocolTypeName(type));
+            bridge->setTextLineCallback(onText);
+            announce();
+            lastStats = 0;   // status line right away
+        }
         if(millis() - lastRadio > 1000) { lastRadio = millis(); applyRadioParams(); }
-        if(millis() - lastStats > 5000) {
+        if(lastStats == 0 || millis() - lastStats > 5000) {
             lastStats = millis();
             bb::printf("SatBridge: %s ch %d, %lu to serial, %lu to radio, %lu invalid lines, %lu send failures\n",
                        protocolTypeName(type), p->currentChannel(), bridge->packetsToSerial(), bridge->packetsToRadio(),
                        bridge->invalidLines(), bridge->sendFailures());
-            if(isLeftRemote) UI::ui.showMessage(title + "\n" + String(bridge->packetsToSerial()) + " > USB\n" +
-                                                String(bridge->packetsToRadio()) + " > radio", 0, Display::YELLOW);
+            if(isLeftRemote) UI::ui.showMessage(String("Sat Bridge\n") + protocolTypeName(type) + "\n" + String(bridge->packetsToSerial()) +
+                                                " > USB\n" + String(bridge->packetsToRadio()) + " > radio", 0, Display::YELLOW);
         }
         delay(1);
     }
