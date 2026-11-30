@@ -33,6 +33,11 @@ void SimLink::setPaused(bool p) { std::lock_guard<std::mutex> l(mutex_); paused_
 void SimLink::setTimeScale(double s) { std::lock_guard<std::mutex> l(mutex_); timeScale_ = s; }
 void SimLink::setDriveMode(int m) { std::lock_guard<std::mutex> l(mutex_); sim_.p.driveMode = (dosim::ModeSetting)m; }
 void SimLink::reset() { std::lock_guard<std::mutex> l(mutex_); resetReq_ = true; }
+int SimLink::driveModeSetting() { std::lock_guard<std::mutex> l(mutex_); return sim_.p.driveMode; }
+double SimLink::param(double dosim::Params::* f) { std::lock_guard<std::mutex> l(mutex_); return sim_.p.*f; }
+void SimLink::setParam(double dosim::Params::* f, double v) { std::lock_guard<std::mutex> l(mutex_); sim_.p.*f = v; sim_.applyParams(); }
+bool SimLink::boolParam(bool dosim::Params::* f) { std::lock_guard<std::mutex> l(mutex_); return sim_.p.*f; }
+void SimLink::setBoolParam(bool dosim::Params::* f, bool v) { std::lock_guard<std::mutex> l(mutex_); sim_.p.*f = v; }
 
 SimSnapshot SimLink::snapshot() {
     std::lock_guard<std::mutex> l(mutex_);

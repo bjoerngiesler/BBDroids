@@ -14,6 +14,7 @@
 */
 #include "SimLink.h"
 #include "DroidView.h"
+#include "SimParams.h"
 
 #include <SDL3/SDL.h>
 #include "imgui.h"
@@ -24,9 +25,15 @@
 #include <cmath>
 #include <cstdarg>
 #include <cstdio>
+#include <cstring>
 #include <filesystem>
+#include <functional>
 #include <string>
 #include <unistd.h>
+
+using bb::rmt::ParameterRegistry;
+using bb::rmt::ParameterGroup;
+using bb::rmt::Parameter;
 
 namespace ui {
     const ImU32 BG       = IM_COL32(14, 18, 24, 255);
@@ -43,7 +50,7 @@ namespace ui {
 
 struct AppOptions {
     SimOptions sim;
-    std::string dataDir, model, screenshot;
+    std::string dataDir, model, screenshot, tab;
     bool zUp = false, simpleModel = false, headless = false;
     int turns = 0;
     double seconds = 0, screenshotAfter = 3;
@@ -56,6 +63,7 @@ static void usage() {
            "  --model <file>        an OBJ or STL model instead of the built-in one (unarticulated)\n"
            "    --z-up, --turns <n> its up axis is z / turn it by n quarter turns\n"
            "  --simple-model        the simple built-in D-O, even if the CAD model is compiled in\n"
+           "  --tab <tab>           open the panel on this tab: drive, droid (parameters) or physics\n"
            "  --data-dir <dir>      where pairing and mixes are kept (default: the app's settings folder)\n"
            "  --headless            no window: print the state once a second\n"
            "  --seconds <n>         stop after n seconds\n"
@@ -76,6 +84,7 @@ static bool parseArgs(int argc, char** argv, AppOptions& o) {
         else if(a == "--z-up") o.zUp = true;
         else if(a == "--turns") { if(!next(v)) return false; o.turns = atoi(v.c_str()); }
         else if(a == "--simple-model") o.simpleModel = true;
+        else if(a == "--tab") { if(!next(o.tab)) return false; }
         else if(a == "--data-dir") { if(!next(o.dataDir)) return false; }
         else if(a == "--headless") o.headless = true;
         else if(a == "--seconds") { if(!next(v)) return false; o.seconds = atof(v.c_str()); }
@@ -103,6 +112,8 @@ static void enterDataDir(AppOptions& o) {
 
 static int runHeadless(AppOptions& o) {
     SimLink link;
+    simparams::registerDroidParameters(link);
+    simparams::loadPhysics(link, "physics.txt");
     link.start(o.sim);
     double travelled = 0, lastX = 0;
     bool wasLive = false;
@@ -158,6 +169,11 @@ static void setupStyle() {
     for(ImGuiCol c: {ImGuiCol_HeaderHovered, ImGuiCol_FrameBgHovered}) style.Colors[c] = ImColor(raisedHi);
     style.Colors[ImGuiCol_HeaderActive] = ImColor(IM_COL32(74, 50, 32, 255));
     for(ImGuiCol c: {ImGuiCol_CheckMark, ImGuiCol_SliderGrab, ImGuiCol_SliderGrabActive, ImGuiCol_PlotLines}) style.Colors[c] = ImColor(ui::ACCENT);
+    for(ImGuiCol c: {ImGuiCol_Tab, ImGuiCol_TabDimmed}) style.Colors[c] = ImColor(raised);
+    style.Colors[ImGuiCol_TabHovered] = ImColor(raisedHi);
+    for(ImGuiCol c: {ImGuiCol_TabSelected, ImGuiCol_TabDimmedSelected}) style.Colors[c] = ImColor(IM_COL32(74, 50, 32, 255));
+    for(ImGuiCol c: {ImGuiCol_TabSelectedOverline, ImGuiCol_TabDimmedSelectedOverline}) style.Colors[c] = ImColor(ui::ACCENT);
+    style.TabRounding = 8;
     style.Colors[ImGuiCol_FrameBg] = ImColor(well);
     style.Colors[ImGuiCol_PopupBg] = ImColor(ui::PANEL);
 }
@@ -194,13 +210,106 @@ static void row(const char* label, const char* fmt, ...) {
     ImGui::TextUnformatted(buf);
 }
 
+// One line per parameter: label, slider (ctrl-click to type a value), help as tooltip
+static void parameterSlider(const char* id, const char* label, float v, float lo, float hi, const char* unit, const std::string& help,
+                            const std::function<void(float)>& set) {
+    ImGui::PushID(id);
+    ImGui::TextColored(ImColor(ui::MUTED), "%s%s%s%s", label, *unit ? " (" : "", unit, *unit ? ")" : "");
+    if(!help.empty() && ImGui::IsItemHovered()) ImGui::SetTooltip("%s", help.c_str());
+    ImGui::SetNextItemWidth(-1);
+    int dec = hi - lo >= 100 ? 0 : hi - lo >= 10 ? 1 : hi - lo >= 1 ? 2 : 3;
+    char fmt[16]; snprintf(fmt, sizeof fmt, "%%.%df", dec);
+    if(ImGui::SliderFloat("##v", &v, lo, hi, fmt)) set(v);
+    ImGui::PopID();
+}
+
+// The droid's firmware parameters (registry): the same values a configurator sees and changes over Monaco
+static void droidParametersPanel() {
+    ImGui::TextColored(ImColor(ui::MUTED), "As on the droid: the Transmitter's Parameters tab\nshows and changes these too.");
+    if(ImGui::Button("Save")) simparams::saveDroidParameters();
+    if(ImGui::IsItemHovered()) ImGui::SetTooltip("Keep these values for the next start (as \"Save on droid\")");
+    ImGui::SameLine();
+    if(ImGui::Button("Firmware defaults")) simparams::resetDroidParameters();
+    ImGui::BeginChild("droidparams");
+    ParameterRegistry& reg = ParameterRegistry::global();
+    for(uint8_t gi = 0; gi < reg.numGroups(); gi++) {
+        ParameterGroup* g = reg.groupAt(gi);
+        if(!ImGui::CollapsingHeader(g->name().c_str(), gi < 2 ? ImGuiTreeNodeFlags_DefaultOpen : 0)) continue;
+        for(uint8_t pi = 0; pi < g->numParameters(); pi++) {
+            Parameter* p = g->parameterAt(pi);
+            std::string id = g->name() + "." + p->name();
+            bool notSim = p->helpText().find("(not simulated") != std::string::npos;
+            if(notSim) ImGui::PushStyleVar(ImGuiStyleVar_Alpha, 0.55f);
+            if(p->type() == Parameter::TYPE_BOOL) {
+                bool b = p->asBool();
+                ImGui::PushID(id.c_str());
+                if(ImGui::Checkbox(p->name().c_str(), &b)) p->set(b ? 1 : 0);
+                if(ImGui::IsItemHovered()) ImGui::SetTooltip("%s", p->helpText().c_str());
+                ImGui::PopID();
+            } else {
+                float lo = (float)Parameter::toDouble(p->type(), p->minValue()), hi = (float)Parameter::toDouble(p->type(), p->maxValue());
+                parameterSlider(id.c_str(), p->name().c_str(), p->asFloat(), lo, hi, "", p->helpText(), [p](float v) { p->set(v); });
+            }
+            if(notSim) ImGui::PopStyleVar();
+        }
+    }
+    ImGui::EndChild();
+}
+
+// The model's physics: private to the simulator
+static void physicsPanel(SimLink& link) {
+    ImGui::TextColored(ImColor(ui::MUTED), "The simulated droid's build. Only here, not\nvisible to remotes.");
+    if(ImGui::Button("Save")) simparams::savePhysics(link, "physics.txt");
+    ImGui::SameLine();
+    if(ImGui::Button("Defaults")) simparams::resetPhysics(link);
+    ImGui::BeginChild("physics");
+    const char* section = "";
+    bool open = false;
+    for(int i = 0; i < simparams::NUM_PHYSICS; i++) {
+        const simparams::PhysicsDef& d = simparams::PHYSICS[i];
+        if(strcmp(section, d.section) != 0) { section = d.section; open = ImGui::CollapsingHeader(section, i == 0 ? ImGuiTreeNodeFlags_DefaultOpen : 0); }
+        if(!open) continue;
+        if(d.boolField) {
+            bool b = link.boolParam(d.boolField);
+            ImGui::PushID(d.key);
+            if(ImGui::Checkbox(d.label, &b)) link.setBoolParam(d.boolField, b);
+            ImGui::PopID();
+        } else if(d.step >= 2) {   // a sign: -1 or +1
+            int v = link.param(d.field) < 0 ? 0 : 1;
+            ImGui::PushID(d.key);
+            ImGui::TextColored(ImColor(ui::MUTED), "%s", d.label);
+            if(ImGui::RadioButton("-1", v == 0)) link.setParam(d.field, -1);
+            ImGui::SameLine();
+            if(ImGui::RadioButton("+1", v == 1)) link.setParam(d.field, 1);
+            ImGui::PopID();
+        } else {
+            double dosim::Params::* f = d.field;
+            parameterSlider(d.key, d.label, (float)link.param(f), (float)d.min, (float)d.max, d.unit, "", [&link, f](float v) { link.setParam(f, v); });
+        }
+    }
+    ImGui::EndChild();
+}
+
+static void drivePanel(SimLink& link, const SimSnapshot& s, const AppOptions& o, bool& camFollow);
+
 static void panel(SimLink& link, const SimSnapshot& s, const AppOptions& o, bool& camFollow) {
     ImGuiIO& io = ImGui::GetIO();
     float w = 380;
     ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x - w - 12, 12));
     ImGui::SetNextWindowSize(ImVec2(w, io.DisplaySize.y - 24));
     ImGui::Begin("D-O Simulator", nullptr, ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoCollapse);
+    if(!ImGui::BeginTabBar("tabs")) { ImGui::End(); return; }
+    static bool first = true;   // --tab: selected once, at the start
+    auto flags = [&](const char* key) { return first && o.tab == key ? ImGuiTabItemFlags_SetSelected : 0; };
+    if(ImGui::BeginTabItem("Drive", nullptr, flags("drive"))) { drivePanel(link, s, o, camFollow); ImGui::EndTabItem(); }
+    if(ImGui::BeginTabItem("Droid parameters", nullptr, flags("droid"))) { droidParametersPanel(); ImGui::EndTabItem(); }
+    if(ImGui::BeginTabItem("Physics", nullptr, flags("physics"))) { physicsPanel(link); ImGui::EndTabItem(); }
+    first = false;
+    ImGui::EndTabBar();
+    ImGui::End();
+}
 
+static void drivePanel(SimLink& link, const SimSnapshot& s, const AppOptions& o, bool& camFollow) {
     ImGui::SeparatorText("Connection");
     if(!s.error.empty()) ImGui::TextColored(ImColor(ui::WARN), "%s", s.error.c_str());
     else if(!s.ready) ImGui::TextColored(ImColor(ui::MUTED), "Starting...");
@@ -256,7 +365,6 @@ static void panel(SimLink& link, const SimSnapshot& s, const AppOptions& o, bool
     ImGui::TextColored(ImColor(ui::OK), "over ground");
     ImGui::Spacing();
     ImGui::TextColored(ImColor(ui::MUTED), "W/S drive, A/D turn, Q/E neck lean, Space pause,\nR reset. Drag to turn the camera, scroll to zoom.");
-    ImGui::End();
 }
 
 int main(int argc, char** argv) {
@@ -293,6 +401,8 @@ int main(int argc, char** argv) {
     if(!modelStatus.empty()) fprintf(stderr, "%s -- showing the built-in model\n", modelStatus.c_str());
 
     SimLink link;
+    simparams::registerDroidParameters(link);
+    simparams::loadPhysics(link, "physics.txt");
     link.start(opt.sim);
 
     DroidView::Camera cam;

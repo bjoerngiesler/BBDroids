@@ -54,6 +54,13 @@ public:
     void setTimeScale(double scale);
     void setDriveMode(int setting);  // dosim::ModeSetting
     void reset();
+    int driveModeSetting();
+
+    //! Parameters of the simulation (thread-safe; a change takes effect at once, the gains included)
+    double param(double dosim::Params::* f);
+    void setParam(double dosim::Params::* f, double v);
+    bool boolParam(bool dosim::Params::* f);
+    void setBoolParam(bool dosim::Params::* f, bool v);
 
     SimSnapshot snapshot();
 
