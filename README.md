@@ -1,0 +1,27 @@
+# BBRemotes Simulator
+
+A simulated D-O that remotes and the Transmitter app pair with like with the real droid. It is a Monaco receiver with D-O's inputs and default mixes (as NewDODroid), driving a port of the browser simulation's physics and firmware replica, drawn with the Transmitter's 3D view.
+
+Compared with the browser simulation plus `monaco_simbridge`, there is nothing in between: no second program, no WebSocket, no browser that pauses the page when its window is hidden. The simulation runs on its own thread in real time (1 ms physics steps, firmware at 100 Hz), independent of the drawing.
+
+```
+make                      # needs SDL3: brew install sdl3 / dnf install SDL3-devel
+./bbr_simulator           # remotes on Wi-Fi (UDP on the LAN)
+./bbr_simulator --ble     # remotes or a handheld on Bluetooth LE
+./bbr_simulator --sat /dev/cu.usbmodem2101 --sat-bridge xbee --sat-channel 26   # through a Monaco remote as the bridge
+./bbr_simulator --help    # all options
+```
+
+Then search for **"DOSim"** from a remote or the Transmitter app and pair. The pairing and the mixes a remote sets are kept, per transport, in the app's settings folder (`--data-dir` for another one).
+
+- **Driving:** while a remote sends, it drives (the panel says "Remote drives" with the packet rate); otherwise the keyboard: W/S drive, A/D turn, Q/E neck lean. Space pauses, R resets.
+- **Panel:** drive on/off, drive mode (velocity, position, auto position), slow motion, camera follow; the droid's state (mode, speeds, pitch, neck servo, PWM, yaw rate, lateral acceleration) and a plot of the speed over the last 10 s.
+- **Telemetry:** speed, pitch, heading and drive mode go back to the remote at 10 Hz, as from the droid.
+- **Mappings:** the Transmitter's Mappings tab (or a remote's mix editing) works on the simulator's mixes like on the droid's.
+- **Model:** the D-O CAD model if it is compiled in (`../Transmitter/src/models/DOModel.inc`, not in the public repository), else a simple D-O made of primitives; `--model <file>` shows an OBJ or STL model instead (unarticulated).
+
+## The simulation
+
+`src/DOSim.cpp` is a 1:1 port of the browser simulation's core, kept here as `reference/dosim.js` (from BBDroids `Arduino/DODroid/sim`): planar pitch model with wheel, chassis pendulum and neck (RK4, 1 ms), yaw from the wheel torque difference, and DODroid's control loop (balance, wheel speed PIDs, auto position, head animation) as in the firmware. Not ported yet: the obstacle course.
+
+`make check` runs scripted inputs through both versions and compares them (`test/expected.csv`, made with `make reference` from `reference/dosim.js`), then lets the Transmitter (headless) pair with and drive the simulator (headless) over loopback. When the browser version changes, copy the new `dosim.js` to `reference/`, run `make reference`, and port the change until `make check` passes.

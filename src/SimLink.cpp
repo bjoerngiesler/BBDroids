@@ -1,0 +1,140 @@
+#include "SimLink.h"
+#include "../../../examples/SimBridge/src/SimBridgeCore.h"
+#include <BBRSelfStorage.h>
+
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+
+using namespace bb::rmt;
+
+static double nowSeconds() {
+    using namespace std::chrono;
+    return duration<double>(steady_clock::now().time_since_epoch()).count();
+}
+
+bool SimLink::start(const SimOptions& options) {
+    options_ = options;
+    stop_ = false;
+    thread_ = std::thread([this] { run(); });
+    started_ = true;
+    return true;
+}
+
+void SimLink::stop() {
+    stop_ = true;
+    if(thread_.joinable()) thread_.join();
+}
+
+void SimLink::setLocalInput(const dosim::Input& in) { std::lock_guard<std::mutex> l(mutex_); local_ = in; }
+void SimLink::setDriveOn(bool on) { std::lock_guard<std::mutex> l(mutex_); driveOn_ = on; }
+void SimLink::setPaused(bool p) { std::lock_guard<std::mutex> l(mutex_); paused_ = p; }
+void SimLink::setTimeScale(double s) { std::lock_guard<std::mutex> l(mutex_); timeScale_ = s; }
+void SimLink::setDriveMode(int m) { std::lock_guard<std::mutex> l(mutex_); sim_.p.driveMode = (dosim::ModeSetting)m; }
+void SimLink::reset() { std::lock_guard<std::mutex> l(mutex_); resetReq_ = true; }
+
+SimSnapshot SimLink::snapshot() {
+    std::lock_guard<std::mutex> l(mutex_);
+    return snap_;
+}
+
+// Under the mutex. `full`: also the trail and the log (not on every step: they are long).
+void SimLink::updateSnapshot(bool full) {
+    const dosim::DOSim& s = sim_;
+    snap_.t = s.t; snap_.wX = s.wX; snap_.wZ = s.wZ; snap_.psi = s.psi; snap_.th = s.q[1]; snap_.phi = s.q[2];
+    snap_.xd = s.qd[0]; snap_.psiDot = s.psiDot; snap_.distL = s.distL; snap_.distR = s.distR;
+    snap_.pitch = s.pitchDeg(); snap_.neckGoal = s.neckGoal;
+    snap_.headPitch = s.headPitch; snap_.headHeading = s.headHeading; snap_.headRoll = s.headRoll;
+    snap_.goalVel = s.goalVel; snap_.curVel = s.curVel; snap_.pwmL = s.pwmL; snap_.pwmR = s.pwmR;
+    snap_.lateralAccel = s.lateralAccel(); snap_.lateralLimit = s.lateralLimit();
+    snap_.mode = s.mode; snap_.input = s.input; snap_.wheelRadius = s.p.r;
+    snap_.paused = paused_; snap_.timeScale = timeScale_; snap_.driveMode = s.p.driveMode;
+    snap_.paired = paired_;
+    if(full) {
+        snap_.trail.assign(s.trail.begin(), s.trail.end());
+        snap_.log.clear();
+        for(const auto& x: s.log) if(x.t >= s.t - 10) snap_.log.push_back(x);
+    }
+}
+
+void SimLink::run() {
+    MProtocol* protocol = createTransport(options_.transport, options_.name, false, [](const std::string& line) {
+        ::printf("[bridge] %s\n", line.c_str());
+    });
+    if(protocol == nullptr) {
+        std::lock_guard<std::mutex> l(mutex_);
+        snap_.error = "Could not start the transport (see the terminal output)";
+        return;
+    }
+    Receiver* rx = protocol->createReceiver();
+    simbridge::setupInputs(rx);
+    if(!options_.stateFile.empty()) useFileStorage(*protocol, options_.stateFile);
+    protocol->restore();
+
+    double lastPacket = -1;
+    int packets = 0;
+    rx->setDataFinishedCallback([&](const NodeAddr&, uint8_t) { lastPacket = nowSeconds(); packets++; });
+    protocol->setPairingCallback([](Protocol*, const NodeDescription& n) {
+        ::printf("Paired with \"%s\" at %s\n", std::string(n.name).c_str(), n.addr.toString().c_str());
+    });
+    protocol->setUnpairingCallback([](Protocol*, const NodeDescription& n) {
+        ::printf("Unpaired from \"%s\"\n", std::string(n.name).c_str());
+    });
+    {
+        std::lock_guard<std::mutex> l(mutex_);
+        snap_.ready = true;
+        snap_.transport = transportDescription(options_.transport, protocol);
+    }
+    ::printf("Simulated droid \"%s\" ready (%s)\n", options_.name.c_str(), transportDescription(options_.transport, protocol).c_str());
+
+    double last = nowSeconds(), acc = 0, lastTelemetry = 0, lastFull = 0, rateStart = last;
+    while(!stop_) {
+        protocol->step();
+        double now = nowSeconds(), dt = std::min(0.1, now - last);
+        last = now;
+        bool live = lastPacket > 0 && now - lastPacket < 0.5;
+
+        std::vector<std::string> names;
+        for(const auto& n: protocol->pairedNodes()) names.push_back(std::string(n.name));
+
+        {   // under the lock
+            std::lock_guard<std::mutex> l(mutex_);
+            paired_ = names;
+            if(resetReq_) { resetReq_ = false; sim_.reset(); acc = 0; }
+            // Input: the remote while it sends (as the browser simulation: head angles unscaled, +-1 = +-180
+            // degrees), else the keyboard
+            dosim::Input in = local_;
+            if(live) {
+                auto c1 = [](float v) { return std::max(-1.0f, std::min(1.0f, v)); };
+                in.vel = c1(simbridge::inputValue("vel")); in.rot = c1(simbridge::inputValue("turn"));
+                in.lean = c1(simbridge::inputValue("nod"));
+                in.headP = c1(simbridge::inputValue("headP")) * 180; in.headH = c1(simbridge::inputValue("headH")) * 180;
+                in.headR = c1(simbridge::inputValue("headR")) * 180;
+            }
+            in.driveOn = driveOn_;
+            sim_.input = in;
+            if(!paused_) {
+                acc += dt * timeScale_;
+                long n = (long)floor(acc / 0.001);
+                if(n > 0) { sim_.advance(n * 0.001); acc -= n * 0.001; }
+            }
+            // telemetry to the remote(s), 10 Hz -- the same values the browser simulation sends
+            if(now - lastTelemetry >= 0.1 && !names.empty()) {
+                lastTelemetry = now;
+                int mode = !driveOn_ ? 0 : sim_.p.driveMode == dosim::SET_VEL ? 1 : sim_.p.driveMode == dosim::SET_AUTOPOS ? 2 : 3;
+                double heading = fmod(fmod(sim_.psi * dosim::R2D, 360) + 360, 360);
+                char line[160];
+                snprintf(line, sizeof(line), "TEL speed=%.3f pitch=%.1f roll=0 heading=%.1f mode=%d", sim_.qd[0], sim_.pitchDeg(), heading, mode);
+                Telemetry t;
+                if(simbridge::parseTelemetry(line, t)) protocol->sendTelemetry(t);
+            }
+            if(now - rateStart >= 1) { snap_.packetRate = packets / (now - rateStart); packets = 0; rateStart = now; }
+            snap_.remoteLive = live;
+            bool full = now - lastFull >= 0.03;
+            if(full) lastFull = now;
+            updateSnapshot(full);
+        }
+        std::this_thread::sleep_for(std::chrono::microseconds(800)); // ~1 kHz, outside the lock
+    }
+}

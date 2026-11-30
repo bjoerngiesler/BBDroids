@@ -1,0 +1,391 @@
+/*
+  BBRemotes Simulator -- a simulated D-O that remotes pair with like with the real droid: a Monaco receiver with
+  D-O's inputs and default mixes, driving a port of the browser simulation's physics and firmware replica
+  (DOSim), drawn with the Transmitter's 3D view. No SimBridge and no browser in between; the simulation runs on
+  its own thread in real time, independent of the drawing.
+
+    bbr_simulator [transport options] [--name <name>] [--model <file> [--z-up] [--turns <n>]] [--simple-model]
+                  [--data-dir <dir>] [--screenshot <file.bmp> [--screenshot-after <s>]] [--seconds <n>]
+    bbr_simulator --headless [--seconds <n>] [...]     no window: prints the state once a second (tests)
+
+  Transport options as for the Monaco host tools (Transport.h): UDP on the LAN by default, --sat <device>
+  [--sat-bridge <radio>], --ble. Keys: W/S drive, A/D turn, Q/E neck lean (while no remote sends), Space pause,
+  R reset; drag to turn the camera, scroll to zoom.
+*/
+#include "SimLink.h"
+#include "DroidView.h"
+
+#include <SDL3/SDL.h>
+#include "imgui.h"
+#include "imgui_impl_sdl3.h"
+#include "imgui_impl_sdlrenderer3.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdarg>
+#include <cstdio>
+#include <filesystem>
+#include <string>
+#include <unistd.h>
+
+namespace ui {
+    const ImU32 BG       = IM_COL32(14, 18, 24, 255);
+    const ImU32 PANEL    = IM_COL32(20, 26, 34, 255);
+    const ImU32 PANEL2   = IM_COL32(15, 20, 27, 255);
+    const ImU32 BORDER   = IM_COL32(29, 36, 48, 255);
+    const ImU32 TEXT     = IM_COL32(233, 237, 243, 255);
+    const ImU32 MUTED    = IM_COL32(147, 160, 180, 255);
+    const ImU32 ACCENT   = IM_COL32(255, 138, 61, 255);
+    const ImU32 BLUE     = IM_COL32(111, 182, 255, 255);
+    const ImU32 OK       = IM_COL32(79, 209, 161, 255);
+    const ImU32 WARN     = IM_COL32(226, 104, 90, 255);
+}
+
+struct AppOptions {
+    SimOptions sim;
+    std::string dataDir, model, screenshot;
+    bool zUp = false, simpleModel = false, headless = false;
+    int turns = 0;
+    double seconds = 0, screenshotAfter = 3;
+};
+
+static void usage() {
+    ::printf("bbr_simulator -- a simulated D-O for remotes and the Transmitter app\n\n"
+           "Usage: bbr_simulator [options]\n\n"
+           "  --name <name>         what remotes see when they search (default: DOSim)\n"
+           "  --model <file>        an OBJ or STL model instead of the built-in one (unarticulated)\n"
+           "    --z-up, --turns <n> its up axis is z / turn it by n quarter turns\n"
+           "  --simple-model        the simple built-in D-O, even if the CAD model is compiled in\n"
+           "  --data-dir <dir>      where pairing and mixes are kept (default: the app's settings folder)\n"
+           "  --headless            no window: print the state once a second\n"
+           "  --seconds <n>         stop after n seconds\n"
+           "  --screenshot <f.bmp>  save the window after --screenshot-after seconds (default 3)\n\n"
+           "%s\n"
+           "Keys: W/S drive, A/D turn, Q/E neck lean (while no remote sends), Space pause, R reset.\n", transportHelp());
+}
+
+static bool parseArgs(int argc, char** argv, AppOptions& o) {
+    std::vector<std::string> rest;
+    if(!parseTransportOptions(argc, argv, o.sim.transport, rest)) return false;
+    for(size_t i = 0; i < rest.size(); i++) {
+        const std::string& a = rest[i];
+        auto next = [&](std::string& v) { if(i + 1 >= rest.size()) { fprintf(stderr, "%s needs a value\n", a.c_str()); return false; } v = rest[++i]; return true; };
+        std::string v;
+        if(a == "--name") { if(!next(o.sim.name)) return false; }
+        else if(a == "--model") { if(!next(o.model)) return false; }
+        else if(a == "--z-up") o.zUp = true;
+        else if(a == "--turns") { if(!next(v)) return false; o.turns = atoi(v.c_str()); }
+        else if(a == "--simple-model") o.simpleModel = true;
+        else if(a == "--data-dir") { if(!next(o.dataDir)) return false; }
+        else if(a == "--headless") o.headless = true;
+        else if(a == "--seconds") { if(!next(v)) return false; o.seconds = atof(v.c_str()); }
+        else if(a == "--screenshot") { if(!next(o.screenshot)) return false; }
+        else if(a == "--screenshot-after") { if(!next(v)) return false; o.screenshotAfter = atof(v.c_str()); }
+        else { fprintf(stderr, "Unknown option %s (--help lists them)\n", a.c_str()); return false; }
+    }
+    if(!bb::rmt::isValidPackedName(o.sim.name, 17)) { fprintf(stderr, "Names: up to 17 characters from A-Z, a-z, 0-9 and _\n"); return false; }
+    return true;
+}
+
+// Pairing, mixes and the BLE node ID are kept in the data directory: the app works there.
+static void enterDataDir(AppOptions& o) {
+    if(!o.model.empty()) o.model = std::filesystem::absolute(o.model).string();
+    if(!o.screenshot.empty()) o.screenshot = std::filesystem::absolute(o.screenshot).string();
+    std::string dir = o.dataDir;
+    if(dir.empty()) if(char* pp = SDL_GetPrefPath("Bavarian Builders", "BBRSimulator")) { dir = pp; SDL_free(pp); }
+    if(!dir.empty()) {
+        std::error_code ec;
+        std::filesystem::create_directories(dir, ec);
+        if(chdir(dir.c_str()) != 0) fprintf(stderr, "Can't work in %s; pairing goes to the current directory\n", dir.c_str());
+    }
+    o.sim.stateFile = "pairing_" + o.sim.name + "_" + transportKey(o.sim.transport) + ".bin";
+}
+
+static int runHeadless(AppOptions& o) {
+    SimLink link;
+    link.start(o.sim);
+    double travelled = 0, lastX = 0;
+    bool wasLive = false;
+    unsigned long start = millis(), lastPrint = 0;
+    while(o.seconds <= 0 || millis() - start < o.seconds * 1000) {
+        SimSnapshot s = link.snapshot();
+        if(!s.error.empty()) { printf("%s\n", s.error.c_str()); return 1; }
+        travelled += fabs(s.distL + s.distR) / 2 - lastX; lastX = fabs(s.distL + s.distR) / 2;
+        wasLive = wasLive || s.remoteLive;
+        if(millis() - lastPrint >= 1000) {
+            lastPrint = millis();
+            ::printf("SIM t=%.1f mode=%s x=%.2f z=%.2f v=%.0fmm/s pitch=%.1f remote=%s rate=%.0f paired=%zu\n", s.t, dosim::modeName(s.mode),
+                   s.wX, s.wZ, s.xd * 1000, s.pitch, s.remoteLive ? "live" : "-", s.packetRate, s.paired.size());
+        }
+        delay(10);
+    }
+    SimSnapshot s = link.snapshot();
+    ::printf("SIM done: remote %s, %.2f m from the start\n", wasLive ? "drove" : "never sent", hypot(s.wX, s.wZ));
+    link.stop();
+    return 0;
+}
+
+static ImFont* loadFont(ImGuiIO& io) {
+    static const char* candidates[] = {
+        "/System/Library/Fonts/Supplemental/Arial.ttf", "/System/Library/Fonts/Helvetica.ttc",
+        "/usr/share/fonts/google-noto/NotoSans-Regular.ttf", "/usr/share/fonts/google-noto-vf/NotoSans[wght].ttf",
+        "/usr/share/fonts/noto/NotoSans-Regular.ttf", "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
+        "/usr/share/fonts/dejavu-sans-fonts/DejaVuSans.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+    };
+    for(const char* path: candidates) {
+        if(FILE* f = fopen(path, "rb")) {
+            fclose(f);
+            if(ImFont* font = io.Fonts->AddFontFromFileTTF(path, 16.0f)) return font;
+        }
+    }
+    return io.Fonts->AddFontDefault();
+}
+
+static void setupStyle() {
+    ImGui::StyleColorsDark();
+    ImGuiStyle& style = ImGui::GetStyle();
+    style.WindowRounding = 14; style.FrameRounding = 8; style.GrabRounding = 8;
+    style.WindowPadding = ImVec2(18, 16); style.FramePadding = ImVec2(10, 6); style.ItemSpacing = ImVec2(10, 8);
+    style.FrameBorderSize = 1;
+    const ImU32 raised = IM_COL32(34, 42, 54, 255), raisedHi = IM_COL32(48, 58, 74, 255), well = IM_COL32(11, 15, 20, 255);
+    style.Colors[ImGuiCol_WindowBg] = ImColor(ui::PANEL);
+    style.Colors[ImGuiCol_Border] = style.Colors[ImGuiCol_Separator] = ImColor(ui::BORDER);
+    style.Colors[ImGuiCol_Button] = ImColor(raised);
+    style.Colors[ImGuiCol_ButtonHovered] = ImColor(IM_COL32(60, 46, 34, 255));
+    style.Colors[ImGuiCol_ButtonActive] = ImColor(ui::ACCENT);
+    for(ImGuiCol c: {ImGuiCol_TitleBg, ImGuiCol_TitleBgActive, ImGuiCol_TitleBgCollapsed}) style.Colors[c] = ImColor(ui::PANEL2);
+    for(ImGuiCol c: {ImGuiCol_Header, ImGuiCol_FrameBgActive}) style.Colors[c] = ImColor(raised);
+    for(ImGuiCol c: {ImGuiCol_HeaderHovered, ImGuiCol_FrameBgHovered}) style.Colors[c] = ImColor(raisedHi);
+    style.Colors[ImGuiCol_HeaderActive] = ImColor(IM_COL32(74, 50, 32, 255));
+    for(ImGuiCol c: {ImGuiCol_CheckMark, ImGuiCol_SliderGrab, ImGuiCol_SliderGrabActive, ImGuiCol_PlotLines}) style.Colors[c] = ImColor(ui::ACCENT);
+    style.Colors[ImGuiCol_FrameBg] = ImColor(well);
+    style.Colors[ImGuiCol_PopupBg] = ImColor(ui::PANEL);
+}
+
+// Speed over the last 10 s: setpoint (stick or position controller), ramped setpoint, actual over ground
+static void speedPlot(const SimSnapshot& s, float height) {
+    ImVec2 p0 = ImGui::GetCursorScreenPos(), size(ImGui::GetContentRegionAvail().x, height);
+    ImGui::Dummy(size);
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    dl->AddRectFilled(p0, ImVec2(p0.x + size.x, p0.y + size.y), IM_COL32(11, 15, 20, 255), 8);
+    if(s.log.size() < 2) return;
+    double tEnd = s.log.back().t, m = 1000;
+    for(const auto& x: s.log) m = std::max({m, fabs(x.vSP), fabs(x.vCmd), fabs(x.vGround)});
+    auto X = [&](double t) { return p0.x + 6 + (float)((t - (tEnd - 10)) / 10) * (size.x - 12); };
+    auto Y = [&](double v) { return p0.y + size.y / 2 - (float)(v / m) * (size.y / 2 - 8); };
+    dl->AddLine(ImVec2(p0.x + 6, Y(0)), ImVec2(p0.x + size.x - 6, Y(0)), ui::BORDER, 1);
+    struct Series { double dosim::Sample::*f; ImU32 col; float w; };
+    for(Series ser: {Series{&dosim::Sample::vSP, ui::MUTED, 1.2f}, Series{&dosim::Sample::vCmd, ui::ACCENT, 2}, Series{&dosim::Sample::vGround, ui::OK, 2}}) {
+        for(size_t i = 1; i < s.log.size(); i++)
+            dl->AddLine(ImVec2(X(s.log[i - 1].t), Y(s.log[i - 1].*ser.f)), ImVec2(X(s.log[i].t), Y(s.log[i].*ser.f)), ser.col, ser.w);
+    }
+    char lab[32];
+    snprintf(lab, sizeof lab, "%.0f mm/s", m);
+    dl->AddText(ImVec2(p0.x + 8, p0.y + 4), ui::MUTED, lab);
+}
+
+static void row(const char* label, const char* fmt, ...) {
+    ImGui::TableNextRow();
+    ImGui::TableNextColumn(); ImGui::TextColored(ImColor(ui::MUTED), "%s", label);
+    ImGui::TableNextColumn();
+    va_list ap; va_start(ap, fmt);
+    char buf[128]; vsnprintf(buf, sizeof buf, fmt, ap);
+    va_end(ap);
+    ImGui::TextUnformatted(buf);
+}
+
+static void panel(SimLink& link, const SimSnapshot& s, const AppOptions& o, bool& camFollow) {
+    ImGuiIO& io = ImGui::GetIO();
+    float w = 380;
+    ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x - w - 12, 12));
+    ImGui::SetNextWindowSize(ImVec2(w, io.DisplaySize.y - 24));
+    ImGui::Begin("D-O Simulator", nullptr, ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoCollapse);
+
+    ImGui::SeparatorText("Connection");
+    if(!s.error.empty()) ImGui::TextColored(ImColor(ui::WARN), "%s", s.error.c_str());
+    else if(!s.ready) ImGui::TextColored(ImColor(ui::MUTED), "Starting...");
+    else {
+        ImGui::Text("\"%s\" on %s", o.sim.name.c_str(), s.transport.c_str());
+        if(s.paired.empty()) ImGui::TextColored(ImColor(ui::MUTED), "Not paired: search for \"%s\" from a remote\nor the Transmitter app, and pair.", o.sim.name.c_str());
+        else {
+            std::string names;
+            for(auto& n: s.paired) names += (names.empty() ? "" : ", ") + n;
+            ImGui::Text("Paired with %s", names.c_str());
+        }
+        if(s.remoteLive) ImGui::TextColored(ImColor(ui::OK), "Remote drives: %.0f packets/s", s.packetRate);
+        else ImGui::TextColored(ImColor(ui::MUTED), "No remote sending: the keyboard drives");
+    }
+
+    ImGui::SeparatorText("Drive");
+    bool on = s.input.driveOn;
+    if(ImGui::Checkbox("Drive on", &on)) link.setDriveOn(on);
+    ImGui::SameLine();
+    if(ImGui::Button(s.paused ? "Resume" : "Pause")) link.setPaused(!s.paused);
+    ImGui::SameLine();
+    if(ImGui::Button("Reset")) link.reset();
+    static const char* modes[] = {"Velocity", "Position", "Auto position"};
+    int mode = s.driveMode;
+    ImGui::SetNextItemWidth(170);
+    if(ImGui::Combo("Mode", &mode, modes, 3)) link.setDriveMode(mode);
+    static const double scales[] = {1, 0.5, 0.25, 0.1};
+    static const char* scaleNames[] = {"Real time", "0.5x", "0.25x", "0.1x"};
+    int sc = 0;
+    for(int i = 0; i < 4; i++) if(fabs(s.timeScale - scales[i]) < 1e-6) sc = i;
+    ImGui::SetNextItemWidth(170);
+    if(ImGui::Combo("Speed", &sc, scaleNames, 4)) link.setTimeScale(scales[sc]);
+    ImGui::Checkbox("Camera follows", &camFollow);
+
+    ImGui::SeparatorText("Droid");
+    if(ImGui::BeginTable("readout", 2, ImGuiTableFlags_SizingStretchProp)) {
+        row("Mode", "%s", dosim::modeName(s.mode));
+        row("Speed over ground", "%.0f mm/s", s.xd * 1000);
+        row("Setpoint / ramped", "%.0f / %.0f mm/s", s.goalVel, s.curVel);
+        row("Pitch (IMU)", "%.1f deg", s.pitch);
+        row("Neck servo", "%.1f deg", s.neckGoal);
+        row("PWM left / right", "%.0f / %.0f", s.pwmL, s.pwmR);
+        row("Yaw rate", "%.0f deg/s", s.psiDot * dosim::R2D);
+        row("Lateral accel.", "%.2f of %.1f m/s2", s.lateralAccel, s.lateralLimit);
+        row("Inputs vel / turn", "%.2f / %.2f", s.input.vel, s.input.rot);
+        row("Time", "%.1f s", s.t);
+        ImGui::EndTable();
+    }
+    ImGui::SeparatorText("Speed, last 10 s");
+    speedPlot(s, 120);
+    ImGui::TextColored(ImColor(ui::MUTED), "setpoint");  ImGui::SameLine();
+    ImGui::TextColored(ImColor(ui::ACCENT), "ramped");   ImGui::SameLine();
+    ImGui::TextColored(ImColor(ui::OK), "over ground");
+    ImGui::Spacing();
+    ImGui::TextColored(ImColor(ui::MUTED), "W/S drive, A/D turn, Q/E neck lean, Space pause,\nR reset. Drag to turn the camera, scroll to zoom.");
+    ImGui::End();
+}
+
+int main(int argc, char** argv) {
+    setvbuf(stdout, nullptr, _IOLBF, 0);
+    if(wantsHelp(argc, argv)) { usage(); return 0; }
+    AppOptions opt;
+    if(!parseArgs(argc, argv, opt)) return 1;
+    enterDataDir(opt);
+    if(opt.headless) return runHeadless(opt);
+
+    if(!SDL_Init(SDL_INIT_VIDEO)) { fprintf(stderr, "SDL_Init: %s\n", SDL_GetError()); return 1; }
+    SDL_Window* window = SDL_CreateWindow("BBRemotes Simulator -- D-O", 1400, 860, SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY);
+    if(window == nullptr) { fprintf(stderr, "SDL_CreateWindow: %s\n", SDL_GetError()); return 1; }
+    SDL_Renderer* renderer = SDL_CreateRenderer(window, nullptr);
+    if(renderer == nullptr) { fprintf(stderr, "SDL_CreateRenderer: %s\n", SDL_GetError()); return 1; }
+    SDL_SetRenderVSync(renderer, 1);
+
+    IMGUI_CHECKVERSION();
+    ImGui::CreateContext();
+    ImGuiIO& io = ImGui::GetIO();
+    io.IniFilename = nullptr;
+    setupStyle();
+    loadFont(io);
+    ImGui_ImplSDL3_InitForSDLRenderer(window, renderer);
+    ImGui_ImplSDLRenderer3_Init(renderer);
+
+    DroidView droid;
+    std::string modelStatus;
+    if(!opt.model.empty()) {
+        std::string err;
+        if(!droid.loadFile(opt.model, opt.zUp, opt.turns, err)) modelStatus = err;
+    }
+    if(!droid.loaded() && (opt.simpleModel || !DroidView::haveBuiltinDO() || !droid.loadDO())) droid.loadSimpleDO();
+    if(!modelStatus.empty()) fprintf(stderr, "%s -- showing the built-in model\n", modelStatus.c_str());
+
+    SimLink link;
+    link.start(opt.sim);
+
+    DroidView::Camera cam;
+    cam.elevation = 16; cam.distance = 1.3f;
+    float camOffset = 30;          // degrees from straight behind (follow mode)
+    bool camFollow = true;
+    dosim::Input local;
+    unsigned long appStart = millis(), lastFrame = millis();
+    bool done = false, screenshotDone = opt.screenshot.empty();
+    while(!done) {
+        if(opt.seconds > 0 && millis() - appStart > opt.seconds * 1000) done = true;
+        SDL_Event e;
+        while(SDL_PollEvent(&e)) {
+            ImGui_ImplSDL3_ProcessEvent(&e);
+            if(e.type == SDL_EVENT_QUIT) done = true;
+            if(e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat && !io.WantCaptureKeyboard) {
+                SimSnapshot s = link.snapshot();
+                if(e.key.scancode == SDL_SCANCODE_SPACE) link.setPaused(!s.paused);
+                if(e.key.scancode == SDL_SCANCODE_R) link.reset();
+            }
+        }
+        float dt = (millis() - lastFrame) / 1000.0f;
+        lastFrame = millis();
+
+        // Keyboard: ramps towards the keys' value (3/s), back to 0 when released -- as in the browser simulation
+        const bool* keys = SDL_GetKeyboardState(nullptr);
+        auto keyAxis = [&](double& v, SDL_Scancode pos, SDL_Scancode neg, double rate) {
+            double goal = io.WantCaptureKeyboard ? 0 : (keys[pos] ? 1 : 0) - (keys[neg] ? 1 : 0);
+            double d = goal - v, mx = rate * dt;
+            v += std::max(-mx, std::min(mx, d));
+        };
+        keyAxis(local.vel, SDL_SCANCODE_W, SDL_SCANCODE_S, 3);
+        keyAxis(local.rot, SDL_SCANCODE_D, SDL_SCANCODE_A, 3);
+        keyAxis(local.lean, SDL_SCANCODE_E, SDL_SCANCODE_Q, 2);
+        link.setLocalInput(local);
+
+        SimSnapshot s = link.snapshot();
+
+        ImGui_ImplSDLRenderer3_NewFrame();
+        ImGui_ImplSDL3_NewFrame();
+        ImGui::NewFrame();
+
+        // camera: drag on the 3D view turns it, the wheel zooms
+        if(!io.WantCaptureMouse) {
+            if(ImGui::IsMouseDragging(ImGuiMouseButton_Left)) {
+                camOffset -= io.MouseDelta.x * 0.35f;
+                cam.elevation = std::max(2.0f, std::min(80.0f, cam.elevation + io.MouseDelta.y * 0.25f));
+            }
+            if(io.MouseWheel != 0) cam.distance = std::max(0.4f, std::min(6.0f, cam.distance * powf(0.9f, io.MouseWheel)));
+        }
+        if(camFollow) cam.azimuth = (float)(atan2(-cos(s.psi), -sin(s.psi)) * dosim::R2D) + camOffset;
+        else cam.azimuth = 40 + camOffset;
+
+        ImDrawList* bg = ImGui::GetBackgroundDrawList();
+        ImVec2 ds = io.DisplaySize;
+        bg->AddRectFilled(ImVec2(0, 0), ds, ui::BG);
+        float viewW = ds.x - 380 - 24;
+        ImVec2 center(viewW / 2, ds.y * 0.55f);
+        float focal = std::min(viewW, ds.y) * 1.1f;
+        DroidView::Pose pose;
+        pose.yaw = (float)(s.psi * dosim::R2D);
+        pose.bodyTilt = (float)(s.th * dosim::R2D);
+        pose.neckTilt = (float)(s.phi * dosim::R2D);
+        pose.wheelAngle = (float)(s.distL / s.wheelRadius);
+        pose.wheelAngleR = (float)(s.distR / s.wheelRadius);
+        pose.headPitch = (float)s.headPitch; pose.headHeading = (float)s.headHeading; pose.headRoll = (float)s.headRoll;
+        DroidView::drawGround(bg, center, focal, cam, (float)-s.wheelRadius, (float)s.wX, (float)s.wZ, &s.trail);
+        droid.draw(bg, center, focal, cam, pose);
+        if(s.paused) bg->AddText(ImVec2(24, 20), ui::ACCENT, "Paused (Space)");
+        else if(s.timeScale != 1) { char b[40]; snprintf(b, sizeof b, "Slow motion: %.2gx", s.timeScale); bg->AddText(ImVec2(24, 20), ui::ACCENT, b); }
+
+        panel(link, s, opt, camFollow);
+
+        ImGui::Render();
+        SDL_SetRenderScale(renderer, io.DisplayFramebufferScale.x, io.DisplayFramebufferScale.y);
+        SDL_SetRenderDrawColor(renderer, 14, 18, 24, 255);
+        SDL_RenderClear(renderer);
+        ImGui_ImplSDLRenderer3_RenderDrawData(ImGui::GetDrawData(), renderer);
+        if(!screenshotDone && millis() - appStart > opt.screenshotAfter * 1000) {
+            if(SDL_Surface* shot = SDL_RenderReadPixels(renderer, nullptr)) {
+                if(SDL_SaveBMP(shot, opt.screenshot.c_str())) printf("Screenshot saved to %s\n", opt.screenshot.c_str());
+                SDL_DestroySurface(shot);
+            }
+            screenshotDone = true;
+        }
+        SDL_RenderPresent(renderer);
+    }
+    link.stop();
+    ImGui_ImplSDLRenderer3_Shutdown();
+    ImGui_ImplSDL3_Shutdown();
+    ImGui::DestroyContext();
+    SDL_DestroyRenderer(renderer);
+    SDL_DestroyWindow(window);
+    SDL_Quit();
+    return 0;
+}
