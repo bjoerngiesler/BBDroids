@@ -48,6 +48,15 @@ private:
 };
 
 enum DriveMode { VEL = 0, AUTO_POS = 1, OFF = 2, POS = 3 };
+
+//! Floors (from the BB-8 simulation; values for D-O's smaller wheels, which sink into carpet more -- estimates)
+struct Ground { const char* label; double crr, cRoll; };
+static const Ground GROUNDS[] = {
+    {"Smooth hard floor", 0, 2.0},
+    {"Low-pile office carpet", 0.03, 4.0},
+    {"Medium-pile living-room carpet", 0.06, 7.0},
+};
+static const int NUM_GROUNDS = sizeof(GROUNDS) / sizeof(GROUNDS[0]);
 const char* modeName(int mode);
 //! The drive mode setting: DRIVE_VEL, DRIVE_POS (stick = position offset), or DRIVE_VEL with input and
 //! DRIVE_AUTO_POS after 500 ms idle (firmware default, auto_pos_control true)
@@ -68,7 +77,8 @@ struct Params {
     double Ln = 0.19;          // m   axle to head pivot (drawing only)
     double neckGear = 1.69;    //     neck servo degrees per degree of neck motion (assumption)
     double Iz = 0.02;          // kg m^2 yaw inertia (estimate)
-    double cRoll = 2.0;        // N/(m/s) rolling resistance (estimate)
+    double cRoll = 2.0;        // N/(m/s) rolling resistance, viscous part (estimate)
+    double crr = 0;            //     rolling resistance coefficient: constant part crr * weight, 0 = smooth floor (see GROUNDS)
     double cYaw = 0.05;        // Nm/(rad/s) yaw scrub friction (estimate)
     double bBear = 0.01;       // Nm/(rad/s) bearing friction per side (estimate)
     // Drive motors (per side, at the wheel): Pololu 25D 20.4:1 @ 4S, 97/18 to the wheel
@@ -76,6 +86,10 @@ struct Params {
     double vNoLoad = 1500;     // mm/s at PWM 255
     // Neck servo XL430-W250 @ 12 V
     double servoStall = 1.5, servoNoLoad = 61, servoF = 4.0, servoZeta = 0.8;
+    // Head servos (pitch, heading, roll): not in the browser simulation, which shows the firmware's head goals
+    // directly. Each follows its goal with this bandwidth, limited to this speed. 0 = no servo model.
+    double headServoSpeed = 300;  // deg/s
+    double headServoF = 5;        // Hz
     double pitchAtRest = 0;    // deg, IMU pitch measured at rest during calibration
     double imuPitchSign = 1;   // +1: IMU pitch positive = chassis top forward (nose down)
     double neckServoSign = 1;  // +1: positive neck servo angle = neck backward
@@ -129,7 +143,8 @@ public:
     // Firmware state
     int mode = VEL;
     double goalVel = 0, goalRot = 0, curVel = 0, curRot = 0, pwmL = 0, pwmR = 0, balOut = 0;
-    double neckGoal = 0, headPitch = 0, headHeading = 0, headRoll = 0;
+    double neckGoal = 0, headPitch = 0, headHeading = 0, headRoll = 0;   // firmware goals (degrees)
+    double headPitchAct = 0, headHeadingAct = 0, headRollAct = 0;         // where the head servos are
     std::deque<Sample> log;                        // up to 1000 samples (20 s)
 
     double pitchDeg() const { return -p.imuPitchSign * q[1] * R2D; }

@@ -24,6 +24,6 @@ Then search for **"DOSim"** from a remote or the Transmitter app and pair. The p
 
 ## The simulation
 
-`src/DOSim.cpp` is a 1:1 port of the browser simulation's core, kept here as `reference/dosim.js` (from BBDroids `Arduino/DODroid/sim`): planar pitch model with wheel, chassis pendulum and neck (RK4, 1 ms), yaw from the wheel torque difference, and DODroid's control loop (balance, wheel speed PIDs, auto position, head animation) as in the firmware. Not ported yet: the obstacle course.
+`src/DOSim.cpp` is a 1:1 port of the browser simulation's core, kept here as `reference/dosim.js` (from BBDroids `Arduino/DODroid/sim`): planar pitch model with wheel, chassis pendulum and neck (RK4, 1 ms), yaw from the wheel torque difference, and DODroid's control loop (balance, wheel speed PIDs, auto position, head animation) as in the firmware. Not ported yet: the obstacle course. Beyond the browser version: floors with constant rolling resistance (smooth floor, office or living-room carpet, from the BB-8 simulation; Physics tab) and a model of the head servos (speed limit and bandwidth -- the browser version shows the firmware's head goals directly).
 
 `make check` runs scripted inputs through both versions and compares them (`test/expected.csv`, made with `make reference` from `reference/dosim.js`), then lets the Transmitter (headless) pair with and drive the simulator (headless) over loopback. When the browser version changes, copy the new `dosim.js` to `reference/`, run `make reference`, and port the change until `make check` passes.

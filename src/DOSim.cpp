@@ -54,6 +54,7 @@ void DOSim::reset() {
     pwmL = pwmR = balOut = 0;
     mode = wantedMode(); modeKey_ = p.driveMode; msNoInput_ = 0; posZero_ = 0;
     neckGoal = headPitch = headHeading = headRoll = 0;
+    headPitchAct = headHeadingAct = headRollAct = 0;
     neckTarget_ = 0; lean_ = 0;
     applyParams();
     switchDrive(mode);
@@ -178,7 +179,9 @@ void DOSim::deriv(const double s[7], double out[7]) {
     double c1 = cos(th), s1 = sin(th), c2 = cos(phi), s2 = sin(phi);
     double M00 = p.mw + Iw / (p.r * p.r) + p.mc + p.mHead, M01 = p.mc * p.lc * c1, M02 = Mn * c2;
     double M11 = p.Ic + p.mc * p.lc * p.lc, M22 = In;
-    double Q0 = tau / p.r - p.cRoll * xd, Q1 = tau + tN, Q2 = tN;
+    // rolling resistance: constant part (smoothed around v = 0, as in the BB-8 simulation) plus viscous part
+    double roll = p.crr * (p.mw + p.mc + p.mHead) * G * tanh(xd / 0.02) + p.cRoll * xd;
+    double Q0 = tau / p.r - roll, Q1 = tau + tN, Q2 = tN;
     double r0 = Q0 + p.mc * p.lc * s1 * thd * thd + Mn * s2 * phid * phid;   // flat ground (beta = 0)
     double r1 = Q1 - p.mc * G * p.lc * sin(th);
     double r2 = Q2 + Mn * G * sin(phi);
@@ -213,6 +216,14 @@ void DOSim::advance(double dt) {
         double v = qd[0];
         distL += (v + psiDot * p.b / 2) * h; distR += (v - psiDot * p.b / 2) * h;
         wX += v * cos(psi) * h; wZ += v * sin(psi) * h;
+        // head servos: first order towards the goal, speed limited (not in the browser simulation)
+        auto servo = [&](double& act, double goal) {
+            if(p.headServoSpeed <= 0 || p.headServoF <= 0) { act = goal; return; }
+            double v = (goal - act) * 2 * M_PI * p.headServoF;
+            v = std::max(-p.headServoSpeed, std::min(p.headServoSpeed, v));
+            act += v * h;
+        };
+        servo(headPitchAct, headPitch); servo(headHeadingAct, headHeading); servo(headRollAct, headRoll);
         trailAcc_ += h;
         if(trailAcc_ >= 0.05) { trailAcc_ = 0; trail.push_back({wX, wZ}); if(trail.size() > 1200) trail.pop_front(); }
         t += h;

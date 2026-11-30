@@ -50,7 +50,7 @@ void SimLink::updateSnapshot(bool full) {
     snap_.t = s.t; snap_.wX = s.wX; snap_.wZ = s.wZ; snap_.psi = s.psi; snap_.th = s.q[1]; snap_.phi = s.q[2];
     snap_.xd = s.qd[0]; snap_.psiDot = s.psiDot; snap_.distL = s.distL; snap_.distR = s.distR;
     snap_.pitch = s.pitchDeg(); snap_.neckGoal = s.neckGoal;
-    snap_.headPitch = s.headPitch; snap_.headHeading = s.headHeading; snap_.headRoll = s.headRoll;
+    snap_.headPitch = s.headPitchAct; snap_.headHeading = s.headHeadingAct; snap_.headRoll = s.headRollAct;
     snap_.goalVel = s.goalVel; snap_.curVel = s.curVel; snap_.pwmL = s.pwmL; snap_.pwmR = s.pwmR;
     snap_.lateralAccel = s.lateralAccel(); snap_.lateralLimit = s.lateralLimit();
     snap_.mode = s.mode; snap_.input = s.input; snap_.wheelRadius = s.p.r;

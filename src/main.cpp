@@ -262,6 +262,19 @@ static void physicsPanel(SimLink& link) {
     if(ImGui::Button("Save")) simparams::savePhysics(link, "physics.txt");
     ImGui::SameLine();
     if(ImGui::Button("Defaults")) simparams::resetPhysics(link);
+    // floor presets (constant and viscous rolling resistance), as in the BB-8 simulation
+    int ground = -1;
+    double crr = link.param(&dosim::Params::crr), cr = link.param(&dosim::Params::cRoll);
+    for(int i = 0; i < dosim::NUM_GROUNDS; i++) if(fabs(crr - dosim::GROUNDS[i].crr) < 1e-9 && fabs(cr - dosim::GROUNDS[i].cRoll) < 1e-9) ground = i;
+    ImGui::SetNextItemWidth(-60);
+    if(ImGui::BeginCombo("Ground", ground >= 0 ? dosim::GROUNDS[ground].label : "Custom")) {
+        for(int i = 0; i < dosim::NUM_GROUNDS; i++)
+            if(ImGui::Selectable(dosim::GROUNDS[i].label, i == ground)) {
+                link.setParam(&dosim::Params::crr, dosim::GROUNDS[i].crr);
+                link.setParam(&dosim::Params::cRoll, dosim::GROUNDS[i].cRoll);
+            }
+        ImGui::EndCombo();
+    }
     ImGui::BeginChild("physics");
     const char* section = "";
     bool open = false;

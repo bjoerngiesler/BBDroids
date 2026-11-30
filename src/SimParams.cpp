@@ -127,6 +127,8 @@ bool saveDroidParameters() { return ParameterRegistry::global().save(); }
 // ---- physics (private to the simulator)
 using P = dosim::Params;
 const PhysicsDef PHYSICS[] = {
+    {"crr", "Rolling resistance, constant (x weight)", 0, 0.15, 0.005, "", &P::crr, nullptr, "Ground"},
+    {"cRoll", "Rolling resistance, viscous", 0, 15, 0.1, "N/(m/s)", &P::cRoll, nullptr, "Ground"},
     {"mc", "Chassis mass incl. lead", 1, 8, 0.05, "kg", &P::mc, nullptr, "Masses"},
     {"lc", "Chassis CoM below axle", 0, 0.12, 0.001, "m", &P::lc, nullptr, "Masses"},
     {"mHead", "Head assembly mass", 0, 3, 0.05, "kg", &P::mHead, nullptr, "Masses"},
@@ -138,7 +140,7 @@ const PhysicsDef PHYSICS[] = {
     {"wheelK", "Wheel inertia factor (1 = ring)", 0.3, 1, 0.05, "", &P::wheelK, nullptr, "Mechanics"},
     {"Ic", "Chassis inertia about its CoM", 0.001, 0.05, 0.001, "kg m2", &P::Ic, nullptr, "Mechanics"},
     {"Iz", "Yaw inertia", 0.005, 0.1, 0.001, "kg m2", &P::Iz, nullptr, "Mechanics"},
-    {"cRoll", "Rolling resistance", 0, 10, 0.1, "N/(m/s)", &P::cRoll, nullptr, "Mechanics"},
+
     {"cYaw", "Yaw scrub friction", 0, 0.5, 0.005, "Nm/(rad/s)", &P::cYaw, nullptr, "Mechanics"},
     {"bBear", "Bearing friction per side", 0, 0.1, 0.001, "Nm/(rad/s)", &P::bBear, nullptr, "Mechanics"},
     {"turning", "Yaw dynamics", 0, 0, 0, "", nullptr, &P::turning, "Mechanics"},
@@ -149,6 +151,8 @@ const PhysicsDef PHYSICS[] = {
     {"neckGear", "Neck gear (servo deg per neck deg)", 1, 3, 0.01, "", &P::neckGear, nullptr, "Motors and servo"},
     {"servoF", "Servo position loop bandwidth", 0.5, 15, 0.1, "Hz", &P::servoF, nullptr, "Motors and servo"},
     {"servoZeta", "Servo position loop damping", 0.1, 2, 0.05, "", &P::servoZeta, nullptr, "Motors and servo"},
+    {"headServoSpeed", "Head servo speed (0 = no servo model)", 0, 1000, 10, "deg/s", &P::headServoSpeed, nullptr, "Motors and servo"},
+    {"headServoF", "Head servo bandwidth", 0.5, 20, 0.5, "Hz", &P::headServoF, nullptr, "Motors and servo"},
     {"imuPitchSign", "IMU pitch sign (+1 = nose down positive)", -1, 1, 2, "", &P::imuPitchSign, nullptr, "Sensors"},
     {"neckServoSign", "Neck servo sign (+1 = positive is backward)", -1, 1, 2, "", &P::neckServoSign, nullptr, "Sensors"},
     {"pitchAtRest", "Pitch at rest (calibration)", -10, 10, 0.1, "deg", &P::pitchAtRest, nullptr, "Sensors"},
