@@ -42,6 +42,7 @@ public:
     void populateNetworkMenu(Menu* menu);
     void populateProtocolsMenu(Menu* menu);
     void populateButtonModeMenu(Menu* menu);
+    void populateButtonList(Menu* menu, bool right);
     void populateVariablesMenu(Menu* menu);
     void populateNodeVariablesMenu(Menu* menu, Protocol* proto, const NodeDescription& n);
     void populateVariableGroupMenu(Menu* menu, Protocol* proto, const NodeDescription& n, uint8_t group);
@@ -78,6 +79,7 @@ public:
     void showConfirmDialog(const String& question, const String& yes, const String& no, std::function<void(bool)> cb);
     void hideDialog();
     
+    void editSharedParameter(const char* group, const char* name, const String& title);
     void showLEDBrightnessDialog();
     void showJoyDeadbandDialog();
     void showSendRepeatsDialog();

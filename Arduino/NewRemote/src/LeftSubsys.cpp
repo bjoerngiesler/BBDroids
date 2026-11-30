@@ -121,6 +121,9 @@ void LeftSubsys::dataReceivedCB(const NodeAddr& addr, uint8_t seqnum, const void
 void LeftSubsys::nodeCameAlive(const NodeAddr& addr, const MPairingPacket& packet) {
     // During our channel change, paired nodes announce themselves on the new channel -- no re-pairing then.
     if(RemoteSubsys::inst.channelChangeInProgress()) return;
+    // The right remote reports for duty: give it our settings (once it has settled).
+    Protocol* inter = RemoteSubsys::inst.interremoteProtocol();
+    if(inter != nullptr && inter->isPaired(addr)) RemoteSubsys::inst.requestRightSync(1500);
     if(currentProto_->isPaired(addr))
         currentProto_->rePairWithConnected(packet.pairingPayload.discovery.isReceiver, packet.pairingPayload.discovery.isTransmitter, packet.pairingPayload.discovery.isConfigurator);
 }

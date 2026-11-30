@@ -21,6 +21,11 @@ const std::string RemoteSubsys::INTERREMOTE_PROTOCOL_NAME = "default";
 #define INTERREMOTE_TYPE 'X'
 #endif
 static const ProtocolType INTERREMOTE_PROTOCOL_TYPE = ProtocolType(INTERREMOTE_TYPE);
+
+// A failed attempt blocks for about a second (config request timeouts), so a right remote that is off isn't
+// polled often: the retry normally comes with its COMEALIVE (LeftSubsys::nodeCameAlive), this is the fallback.
+static const unsigned long RIGHT_SYNC_RETRY_MS = 5UL * 60 * 1000;
+
 static const char* STORAGE_NAMESPACE = "rss";
 
 static const char *HELP = 
@@ -46,6 +51,7 @@ static const char *HELP =
 "\twifi txpower <dBm>                   Maximum Wi-Fi/ESP-NOW TX power (2..20 dBm) = parameter wifi.txPower\n"\
 "\tlinkstats                            Right remote link: packets received/missed since the last call\n"\
 "\tspectrum {current|inter}             Measure how busy each radio channel is (interrupts the link briefly)\n"\
+"\tsyncright                            Left remote: bring the right remote's settings in line now\n"\
 "\tincpos [reset|begin|end]             Incremental translation: position and last gesture, reset to 0, or a\n"\
 "\t                                     gesture without the button (for tests)\n"\
 "\tchannel {current|inter} [<ch>]       Show the channel, or move this node and all paired nodes to <ch>\n"\
@@ -267,6 +273,18 @@ Result RemoteSubsys::initialize() {
         g.add("incrPosBtn", buttonParams_.incrPosBtn).range(0, Input::BUTTON_NONE)
             .help("Incremental translation: 0..3 = Button 1..4, 4 = Joy, 8 = none").onChange(apply);
     }
+    if(isLeftRemote) {
+        // The right remote's button settings, edited here and sent there -- same names as its group "remote".
+        ParameterGroup& g = ParameterRegistry::global().group("rightbtn");
+        g.add("btn1Mode", rightButtons_.mode[0]).range(0, 1).help("Right remote: 0 = immediate, 1 = toggle");
+        g.add("btn2Mode", rightButtons_.mode[1]).range(0, 1).help("Right remote: 0 = immediate, 1 = toggle");
+        g.add("btn3Mode", rightButtons_.mode[2]).range(0, 1).help("Right remote: 0 = immediate, 1 = toggle");
+        g.add("btn4Mode", rightButtons_.mode[3]).range(0, 1).help("Right remote: 0 = immediate, 1 = toggle");
+        g.add("btnjoyMode", rightButtons_.mode[4]).range(0, 1).help("Right remote: 0 = immediate, 1 = toggle");
+        g.add("incrRotBtn", rightButtons_.incrRotBtn).range(0, Input::BUTTON_NONE).help("Right remote: incremental rotation button");
+        g.add("incrPosBtn", rightButtons_.incrPosBtn).range(0, Input::BUTTON_NONE).help("Right remote: incremental translation button");
+        g.add("known", rightButtonsKnown_).range(0, 1).help("0: take the right remote's button settings at the next sync");
+    }
 
 
     initialized_ = true;
@@ -278,6 +296,8 @@ Result RemoteSubsys::start() {
     // All parameter groups are registered by now (Display, Input and we were initialized before start()).
     if(ParameterRegistry::global().load(true) == false) bb::printf("No stored parameters loaded\n");
     applyButtonParams();
+    // The right remote may have been running all along (no COMEALIVE then): bring it in line soon after boot.
+    if(isLeftRemote) requestRightSync(4000);
     return Subsystem::start();
 }
 
@@ -382,6 +402,10 @@ Result RemoteSubsys::step() {
     if(lastTxPowerCheckMs_ == 0 || millis() - lastTxPowerCheckMs_ > 1000) {
         lastTxPowerCheckMs_ = millis();
         applyRadioParams();
+        if(rightSyncPending_ && (long)(millis() - rightSyncAtMs_) >= 0) {
+            rightSyncPending_ = !syncRightRemote();
+            if(rightSyncPending_) rightSyncAtMs_ = millis() + RIGHT_SYNC_RETRY_MS;
+        }
         // A UDP protocol that couldn't load at boot: load it once Wi-Fi is up, keep the station trying.
         if(!pendingLoadName_.empty()) {
             if(WiFi.status() == WL_CONNECTED) {
@@ -663,6 +687,13 @@ Result RemoteSubsys::handleConsoleCommand(const std::vector<String>& words, Cons
         return handleParamsCommand(words, stream);
     }
 
+    if(words[0] == "syncright") {
+        if(!isLeftRemote) { stream->printf("Only on the left remote.\n"); return RES_CMD_FAILURE; }
+        rightSyncPending_ = !syncRightRemote(stream);
+        if(rightSyncPending_) rightSyncAtMs_ = millis() + RIGHT_SYNC_RETRY_MS;
+        return rightSyncPending_ ? RES_CMD_FAILURE : RES_OK;
+    }
+
     if(words[0] == "incpos") {
         if(words.size() == 2 && words[1] == "reset") { Input::inst.resetIncrementalPos(); return RES_OK; }
         if(words.size() == 2 && (words[1] == "begin" || words[1] == "end")) {   // a gesture without the button, for tests
@@ -845,34 +876,132 @@ void RemoteSubsys::protocolPairingChanged(Protocol* proto, const NodeDescription
 
 
 // Sanitize and push the parameters into Input.
+bool RemoteSubsys::normalizeButtonParams(ButtonParams& b) {
+    for(int i=0; i<5; i++) if(b.mode[i] > Input::BUTTON_MODE_TOGGLE) b.mode[i] = Input::BUTTON_MODE_IMMEDIATE;
+    // Only function buttons can do incremental rotation/translation, not Confirm/Left/Right; one function each.
+    if(b.incrRotBtn > Input::BUTTON_JOY) b.incrRotBtn = Input::BUTTON_NONE;
+    if(b.incrPosBtn > Input::BUTTON_JOY) b.incrPosBtn = Input::BUTTON_NONE;
+    if(b.incrPosBtn == b.incrRotBtn) b.incrPosBtn = Input::BUTTON_NONE;
+    return true;
+}
+
 void RemoteSubsys::applyButtonParams() {
-    for(int i=0; i<5; i++) {
-        if(buttonParams_.mode[i] > Input::BUTTON_MODE_TOGGLE) buttonParams_.mode[i] = Input::BUTTON_MODE_IMMEDIATE;
-        Input::inst.setButtonMode(Input::Button(i), Input::ButtonMode(buttonParams_.mode[i]));
-    }
-    // Only function buttons can do incremental rotation, not Confirm/Left/Right.
-    if(buttonParams_.incrRotBtn > Input::BUTTON_JOY) buttonParams_.incrRotBtn = Input::BUTTON_NONE;
-    if(buttonParams_.incrPosBtn > Input::BUTTON_JOY) buttonParams_.incrPosBtn = Input::BUTTON_NONE;
-    if(buttonParams_.incrPosBtn == buttonParams_.incrRotBtn) buttonParams_.incrPosBtn = Input::BUTTON_NONE;   // one function per button
+    normalizeButtonParams(buttonParams_);
+    for(int i=0; i<5; i++) Input::inst.setButtonMode(Input::Button(i), Input::ButtonMode(buttonParams_.mode[i]));
     Input::inst.setIncrementalRot(Input::Button(buttonParams_.incrRotBtn));
     Input::inst.setIncrementalPos(Input::Button(buttonParams_.incrPosBtn));
 }
 
-RemoteSubsys::ButtonFunction RemoteSubsys::buttonFunction(Input::Button btn) {
-    if(buttonParams_.incrRotBtn == unsigned(btn)) return FUNCTION_INC_ROT;
-    if(buttonParams_.incrPosBtn == unsigned(btn)) return FUNCTION_INC_POS;
+RemoteSubsys::ButtonFunction RemoteSubsys::buttonFunctionIn(const ButtonParams& b, Input::Button btn) {
+    if(b.incrRotBtn == unsigned(btn)) return FUNCTION_INC_ROT;
+    if(b.incrPosBtn == unsigned(btn)) return FUNCTION_INC_POS;
     return FUNCTION_NONE;
 }
 
-bool RemoteSubsys::setButtonFunction(Input::Button btn, Input::ButtonMode mode, ButtonFunction function) {
+bool RemoteSubsys::setButtonFunctionIn(ButtonParams& b, Input::Button btn, Input::ButtonMode mode, ButtonFunction function) {
     if(btn > Input::BUTTON_JOY) return false;
-    buttonParams_.mode[btn] = mode;
-    if(buttonParams_.incrRotBtn == unsigned(btn)) buttonParams_.incrRotBtn = Input::BUTTON_NONE;
-    if(buttonParams_.incrPosBtn == unsigned(btn)) buttonParams_.incrPosBtn = Input::BUTTON_NONE;
-    if(function == FUNCTION_INC_ROT) buttonParams_.incrRotBtn = btn;
-    if(function == FUNCTION_INC_POS) buttonParams_.incrPosBtn = btn;
+    b.mode[btn] = mode;
+    if(b.incrRotBtn == unsigned(btn)) b.incrRotBtn = Input::BUTTON_NONE;
+    if(b.incrPosBtn == unsigned(btn)) b.incrPosBtn = Input::BUTTON_NONE;
+    if(function == FUNCTION_INC_ROT) b.incrRotBtn = btn;
+    if(function == FUNCTION_INC_POS) b.incrPosBtn = btn;
+    return normalizeButtonParams(b);
+}
+
+RemoteSubsys::ButtonFunction RemoteSubsys::buttonFunction(Input::Button btn) { return buttonFunctionIn(buttonParams_, btn); }
+RemoteSubsys::ButtonFunction RemoteSubsys::rightButtonFunction(Input::Button btn) { return buttonFunctionIn(rightButtons_, btn); }
+Input::ButtonMode RemoteSubsys::rightButtonMode(Input::Button btn) {
+    return btn <= Input::BUTTON_JOY ? Input::ButtonMode(rightButtons_.mode[btn]) : Input::BUTTON_MODE_IMMEDIATE;
+}
+
+bool RemoteSubsys::setButtonFunction(Input::Button btn, Input::ButtonMode mode, ButtonFunction function) {
+    if(!setButtonFunctionIn(buttonParams_, btn, mode, function)) return false;
     applyButtonParams();
     return ParameterRegistry::global().save();   // the UI saves on OK
+}
+
+bool RemoteSubsys::setRightButtonFunction(Input::Button btn, Input::ButtonMode mode, ButtonFunction function) {
+    if(!setButtonFunctionIn(rightButtons_, btn, mode, function)) return false;
+    rightButtonsKnown_ = 1;   // edited here: from now on the left decides
+    bool ok = ParameterRegistry::global().save();
+    requestRightSync();
+    return ok;
+}
+
+void RemoteSubsys::requestRightSync(unsigned long delayMS) {
+    if(!isLeftRemote) return;
+    rightSyncPending_ = true;
+    rightSyncAtMs_ = millis() + delayMS;
+}
+
+// One setting for the right remote: its group/name and the value it should have.
+struct RightSetting { const char* group; const char* name; double value; };
+
+bool RemoteSubsys::syncRightRemote(ConsoleStream* stream) {
+    auto say = [stream](const char* fmt, auto... args) { if(stream) stream->printf(fmt, args...); else bb::printf(fmt, args...); };
+    if(interremote_ == nullptr) return false;
+    // The right remote: paired on the interremote protocol, transmitting to us.
+    const NodeDescription* right = nullptr;
+    for(auto& n: interremote_->pairedNodes()) if(n.isTransmitter) { right = &n; break; }
+    if(right == nullptr) { say("Right remote sync: no right remote paired\n"); return true; }   // nothing to do
+    NodeDescription node = *right;
+
+    std::vector<RightSetting> want;
+    ParameterRegistry& reg = ParameterRegistry::global();
+    for(auto gn: { std::make_pair("input", "joyDeadband"), std::make_pair("display", "ledBrightness") }) {
+        bb::rmt::Parameter* p = reg.find(gn.first, gn.second);
+        if(p != nullptr) want.push_back({gn.first, gn.second, bb::rmt::Parameter::toDouble(p->type(), p->value())});
+    }
+    static const char* MODES[5] = {"btn1Mode", "btn2Mode", "btn3Mode", "btn4Mode", "btnjoyMode"};
+    for(int i=0; i<5; i++) want.push_back({"remote", MODES[i], double(rightButtons_.mode[i])});
+    // rotation before translation: the right remote drops a translation button that equals its rotation button
+    want.push_back({"remote", "incrRotBtn", double(rightButtons_.incrRotBtn)});
+    want.push_back({"remote", "incrPosBtn", double(rightButtons_.incrPosBtn)});
+
+    Runloop::runloop.excuseOverrun();
+    if(!interremote_->retrieveParameters(node)) {
+        say("Right remote sync: %s not reachable, will retry\n", std::string(node.name).c_str());
+        return false;
+    }
+    const auto& groups = interremote_->remoteParameters(node.addr);
+    auto remoteValue = [&groups](const char* group, const char* name, double& v) {
+        for(auto& g: groups) if(g.name == group) for(auto& p: g.parameters) if(p.name == name) { v = p.asDouble(); return true; }
+        return false;
+    };
+    // First contact: the right remote's own button settings are kept and taken over here -- the left only
+    // decides once they were edited on it.
+    if(!rightButtonsKnown_) {
+        double v;
+        for(int i=0; i<5; i++) if(remoteValue("remote", MODES[i], v)) rightButtons_.mode[i] = unsigned(v);
+        if(remoteValue("remote", "incrRotBtn", v)) rightButtons_.incrRotBtn = unsigned(v);
+        if(remoteValue("remote", "incrPosBtn", v)) rightButtons_.incrPosBtn = unsigned(v);
+        normalizeButtonParams(rightButtons_);
+        rightButtonsKnown_ = 1;
+        ParameterRegistry::global().save();
+        for(auto& w: want) {   // nothing to send for the buttons now
+            for(int i=0; i<5; i++) if(!strcmp(w.name, MODES[i])) w.value = rightButtons_.mode[i];
+            if(!strcmp(w.name, "incrRotBtn")) w.value = rightButtons_.incrRotBtn;
+            if(!strcmp(w.name, "incrPosBtn")) w.value = rightButtons_.incrPosBtn;
+        }
+        say("Right remote sync: took over its button settings\n");
+    }
+    int changed = 0;
+    bool ok = true;
+    for(auto& w: want) {
+        const RemoteParameter* rp = nullptr;
+        for(auto& g: groups) if(g.name == w.group) for(auto& p: g.parameters) if(p.name == w.name) rp = &p;
+        if(rp == nullptr) { say("Right remote sync: it has no %s.%s (older firmware?), skipped\n", w.group, w.name); continue; }
+        if(fabs(rp->asDouble() - w.value) < 1e-6) continue;
+        Runloop::runloop.excuseOverrun();
+        if(interremote_->setRemoteParameter(node, w.group, w.name, w.value)) changed++;
+        else { say("Right remote sync: setting %s.%s failed\n", w.group, w.name); ok = false; }
+    }
+    if(changed > 0) {
+        Runloop::runloop.excuseOverrun();
+        if(!interremote_->saveRemoteParameters(node)) { say("Right remote sync: saving failed\n"); ok = false; }
+    }
+    say("Right remote sync: %d setting(s) changed%s\n", changed, ok ? "" : ", not complete -- will retry");
+    return ok;
 }
 
 

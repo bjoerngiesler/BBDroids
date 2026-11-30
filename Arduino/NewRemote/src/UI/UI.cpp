@@ -131,9 +131,8 @@ static String protocolsHeader(Protocol* p) {
 void UI::populateRemoteConfigMenu(Menu* menu) {
     menu->clear();
     menu->setName("Remote Config");
-    menu->addEntry("LED Brightness...", [this](Widget*) { showMessage("Not implemented yet", 2000); });
+    menu->addEntry("LED Brightness...", [this](Widget*) { showLEDBrightnessDialog(); });
     menu->addEntry("Joystick Deadband...", [this](Widget*) { showJoyDeadbandDialog(); });
-    menu->addEntry("Send Repeats...", [this](Widget*) { showSendRepeatsDialog(); });
 }
 
 // Variables (parameters) of other nodes: node -> group -> variable. Nodes are the paired nodes of the current
@@ -317,28 +316,38 @@ void UI::showChannelDialog(Protocol* proto, const String& linkName) {
     showDialog(channelDialog_.get());
 }
 
+// Button Mode: the left remote's buttons, and on the left remote also the right remote's (stored here, sent there).
 void UI::populateButtonModeMenu(Menu* menu) {
     menu->clear();
     menu->setName("Button Mode");
+    menu->addSubmenu("Left remote...", [this](Menu* m) { populateButtonList(m, false); });
+    menu->addSubmenu("Right remote...", [this](Menu* m) { populateButtonList(m, true); });
+}
 
-    // Function buttons; the icon shows each one's mode and whether it does incremental rotation or translation.
-    // Stored in the parameter group "remote" (btnNMode, incrRotBtn, incrPosBtn), saved on OK.
+// Function buttons; the icon shows each one's mode and whether it does incremental rotation or translation.
+// Left: parameter group "remote" (btnNMode, incrRotBtn, incrPosBtn); right: the same names in "rightbtn",
+// sent to the right remote. Saved on OK.
+void UI::populateButtonList(Menu* menu, bool right) {
+    menu->clear();
+    menu->setName(right ? "Right Buttons" : "Left Buttons");
     static const struct { Input::Button btn; const char* name; } BUTTONS[] = {
         {Input::BUTTON_1, "Button 1"}, {Input::BUTTON_2, "Button 2"}, {Input::BUTTON_3, "Button 3"},
         {Input::BUTTON_4, "Button 4"}, {Input::BUTTON_JOY, "Joy Btn"},
     };
+    auto modeOf = [right](Input::Button b) { return right ? RemoteSubsys::inst.rightButtonMode(b) : Input::inst.buttonMode(b); };
+    auto fnOf = [right](Input::Button b) { return right ? RemoteSubsys::inst.rightButtonFunction(b) : RemoteSubsys::inst.buttonFunction(b); };
     for(auto& b: BUTTONS) {
         Input::Button btn = b.btn;
         String name = b.name;
-        bool toggle = Input::inst.buttonMode(btn) == Input::BUTTON_MODE_TOGGLE;
-        RemoteSubsys::ButtonFunction fn = RemoteSubsys::inst.buttonFunction(btn);
-        menu->addEntry(name, [this, menu, btn, name](Widget*) {
-            buttonModeDialog_->setup(name, RemoteSubsys::inst.buttonFunction(btn), Input::inst.buttonMode(btn));
-            buttonModeDialog_->setOKCallback([this, menu, btn](RemoteSubsys::ButtonFunction fn, Input::ButtonMode mode) {
+        bool toggle = modeOf(btn) == Input::BUTTON_MODE_TOGGLE;
+        RemoteSubsys::ButtonFunction fn = fnOf(btn);
+        menu->addEntry(name, [this, menu, btn, name, right, modeOf, fnOf](Widget*) {
+            buttonModeDialog_->setup(name, fnOf(btn), modeOf(btn));
+            buttonModeDialog_->setOKCallback([this, menu, btn, right](RemoteSubsys::ButtonFunction fn, Input::ButtonMode mode) {
                 // Each function is on at most one button: checking it here moves it from any other button.
-                if(RemoteSubsys::inst.setButtonFunction(btn, mode, fn) == false) {
-                    showMessage("Storing failed", 2000, Display::LIGHTRED1);
-                }
+                bool ok = right ? RemoteSubsys::inst.setRightButtonFunction(btn, mode, fn)
+                                : RemoteSubsys::inst.setButtonFunction(btn, mode, fn);
+                if(!ok) showMessage("Storing failed", 2000, Display::LIGHTRED1);
                 menu->enter();   // repopulate, so the icons are current
             });
             showDialog(buttonModeDialog_.get());
@@ -856,32 +865,31 @@ void UI::hideDialog() {
     if(mainWidget_ != nullptr) mainWidget_->takeInputFocus();
 }
   
-void UI::showLEDBrightnessDialog() {
-    valueDialog_->setTitle("LED Level");
-    valueDialog_->setValue(RRemote::remote.ledBrightness());
-    valueDialog_->setSuffix("");
-    valueDialog_->setRange(0, 7);
-    valueDialog_->setOKCallback([](Dialog* d){RRemote::remote.setLEDBrightness(d->value());});
-    showDialog(valueDialog_.get());
+// A setting both remotes have (Remote Config menu): edit the local parameter, save, and send it to the right
+// remote (RemoteSubsys::requestRightSync() -- now, or when it is reachable again).
+void UI::editSharedParameter(const char* group, const char* name, const String& title) {
+    bb::rmt::Parameter* p = bb::rmt::ParameterRegistry::global().find(group, name);
+    if(p == nullptr) { showMessage(String("No ") + group + "." + name, 2000, Display::LIGHTRED1); return; }
+    using bb::rmt::Parameter;
+    paramEditDialog_->setup(title, p->type(), Parameter::toDouble(p->type(), p->value()),
+                            p->hasMin(), Parameter::toDouble(p->type(), p->minValue()),
+                            p->hasMax(), Parameter::toDouble(p->type(), p->maxValue()),
+                            Parameter::toDouble(p->type(), p->stepValue()));
+    paramEditDialog_->setOKCallback([this, p](double value) {
+        if(!p->set(value)) { showMessage("Value not accepted", 2000, Display::LIGHTRED1); return; }
+        if(!bb::rmt::ParameterRegistry::global().save()) { showMessage("Saving failed", 2000, Display::LIGHTRED1); return; }
+        RemoteSubsys::inst.requestRightSync();
+        showMessage("Saved", 1000, Display::LIGHTGREEN1);
+    });
+    showDialog(paramEditDialog_.get());
 }
 
-void UI::showJoyDeadbandDialog() {
-    valueDialog_->setTitle("Joy Deadb.");
-    valueDialog_->setValue(RRemote::remote.joyDeadband());
-    valueDialog_->setSuffix("%");
-    valueDialog_->setRange(0, 15);
-    valueDialog_->setOKCallback([](Dialog* d){RRemote::remote.setJoyDeadband(d->value());});
-    showDialog(valueDialog_.get());
-}
+void UI::showLEDBrightnessDialog() { editSharedParameter("display", "ledBrightness", "LED Bright."); }
+
+void UI::showJoyDeadbandDialog() { editSharedParameter("input", "joyDeadband", "Joy Deadband"); }
   
-void UI::showSendRepeatsDialog() {
-    valueDialog_->setTitle("Send Reps");
-    valueDialog_->setValue(RRemote::remote.sendRepeats());
-    valueDialog_->setSuffix("");
-    valueDialog_->setRange(0, 7);
-    valueDialog_->setOKCallback([](Dialog* d){RRemote::remote.setSendRepeats(d->value());});
-    showDialog(valueDialog_.get());
-}
+// Send repeats are gone: XBee MAC acknowledgements and retries do that job (BBRemotes TASK-xbee-acks.md).
+void UI::showSendRepeatsDialog() { showMessage("Not needed: radio retries", 2000); }
 
 void UI::showCalibration(PacketSource source) {
     switch(source) {

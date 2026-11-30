@@ -53,6 +53,17 @@ public:
     enum ButtonFunction { FUNCTION_NONE = 0, FUNCTION_INC_ROT, FUNCTION_INC_POS };
     bool setButtonFunction(Input::Button btn, Input::ButtonMode mode, ButtonFunction function);
     ButtonFunction buttonFunction(Input::Button btn);
+    //! The same for the right remote's buttons, on the left remote: stored here (group "rightbtn") and sent
+    //! to the right remote (see requestRightSync()).
+    bool setRightButtonFunction(Input::Button btn, Input::ButtonMode mode, ButtonFunction function);
+    ButtonFunction rightButtonFunction(Input::Button btn);
+    Input::ButtonMode rightButtonMode(Input::Button btn);
+
+    //! Left remote: bring the right remote's settings in line -- input.joyDeadband and display.ledBrightness as
+    //! on the left, its button settings from the group "rightbtn". Runs from step()
+    //! after `delayMS`; if the right remote isn't reachable, again when it comes alive (or every 5 minutes).
+    void requestRightSync(unsigned long delayMS = 0);
+    bool syncRightRemote(ConsoleStream* stream = nullptr);
 
 
 protected:
@@ -63,7 +74,13 @@ protected:
         unsigned int mode[5] = {0, 0, 0, 0, 0};    // index = Input::Button 0..4
         unsigned int incrRotBtn = Input::BUTTON_3;
         unsigned int incrPosBtn = Input::BUTTON_NONE;
-    } buttonParams_;
+    } buttonParams_, rightButtons_;
+    bool rightSyncPending_ = false;
+    unsigned int rightButtonsKnown_ = 0;    // parameter rightbtn.known: 0 = adopt the right remote's button settings
+    unsigned long rightSyncAtMs_ = 0;
+    static bool normalizeButtonParams(ButtonParams& b);
+    static bool setButtonFunctionIn(ButtonParams& b, Input::Button btn, Input::ButtonMode mode, ButtonFunction function);
+    static ButtonFunction buttonFunctionIn(const ButtonParams& b, Input::Button btn);
     Result handleParamsCommand(const std::vector<String>& words, ConsoleStream* stream);
     static bool findPairedNode(Protocol* proto, const std::string& nameOrAddr, NodeDescription& node);
     static int paramRead(const std::string& key, void* data, size_t maxSize);
