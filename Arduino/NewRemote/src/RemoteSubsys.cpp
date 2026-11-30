@@ -52,6 +52,7 @@ static const char *HELP =
 "\tlinkstats                            Right remote link: packets received/missed since the last call\n"\
 "\tspectrum {current|inter}             Measure how busy each radio channel is (interrupts the link briefly)\n"\
 "\tsyncright                            Left remote: bring the right remote's settings in line now\n"\
+"\tsatbridge {xbee|espnow|ble|udp} [<ch>]  Sat Bridge mode: radio <-> this USB port, until power cycle\n"\
 "\tincpos [reset|begin|end]             Incremental translation: position and last gesture, reset to 0, or a\n"\
 "\t                                     gesture without the button (for tests)\n"\
 "\tchannel {current|inter} [<ch>]       Show the channel, or move this node and all paired nodes to <ch>\n"\
@@ -687,6 +688,21 @@ Result RemoteSubsys::handleConsoleCommand(const std::vector<String>& words, Cons
         return handleParamsCommand(words, stream);
     }
 
+    if(words[0] == "satbridge") {
+        if(words.size() != 2 && words.size() != 3) return RES_CMD_INVALID_ARGUMENT_COUNT;
+        String w = words[1];
+        w.toLowerCase();
+        ProtocolType t = INVALID_PROTOCOL;
+        if(w == "x" || w == "xbee") t = MONACO_XBEE;
+        else if(w == "e" || w == "espnow") t = MONACO_ESPNOW;
+        else if(w == "b" || w == "ble") t = MONACO_BLE;
+        else if(w == "u" || w == "udp") t = MONACO_UDP;
+        if(t == INVALID_PROTOCOL) { stream->printf("Protocol: xbee, espnow, ble or udp.\n"); return RES_CMD_INVALID_ARGUMENT; }
+        uint8_t channel = words.size() == 3 ? atoi(words[2].c_str()) : 0;
+        runSatBridge(t, channel, stream);   // only returns if it couldn't start
+        return RES_CMD_FAILURE;
+    }
+
     if(words[0] == "syncright") {
         if(!isLeftRemote) { stream->printf("Only on the left remote.\n"); return RES_CMD_FAILURE; }
         rightSyncPending_ = !syncRightRemote(stream);
@@ -825,6 +841,60 @@ void RemoteSubsys::attachStorageCallbacks(Protocol* proto) {
         bb::printf("Channel changed to %d, ", channel);
         storeProtocolState(p);
     });
+}
+
+bool RemoteSubsys::runSatBridge(ProtocolType type, uint8_t channel, ConsoleStream* stream) {
+    Protocol* p = nullptr;
+    if(current_ != nullptr && current_->protocolType() == type) p = current_;
+    else if(interremote_ != nullptr && interremote_->protocolType() == type) p = interremote_;
+    else {
+        Runloop::runloop.excuseOverrun();
+        // A stored protocol of that type brings its settings (e.g. the XBee channel of that network).
+        for(auto& name: ProtocolFactory::storedProtocolNames()) {
+            bb::rmt::ProtocolDescription d;
+            if(!ProtocolFactory::describeStoredProtocol(name, d) || d.type != type) continue;
+            stream->printf("Loading stored protocol \"%s\"...\n", name.c_str());
+            p = ProtocolFactory::loadProtocol(name);
+            if(p != nullptr) break;
+        }
+        if(p == nullptr) {
+            stream->printf("Setting up %s...\n", protocolTypeName(type));
+            p = ProtocolFactory::getOrCreateProtocol(type);
+            if(p != nullptr && p->nodeName().empty() && !p->init(isLeftRemote ? "LeftBridge" : "RightBridge")) p = nullptr;
+        }
+    }
+    if(p == nullptr) { stream->printf("Could not set up %s, staying in normal mode.\n", protocolTypeName(type)); return false; }
+    if(channel != 0) {
+        if(!p->supportsChannelChange() || !p->setChannel(channel)) {
+            stream->printf("Can't switch %s to channel %d, staying in normal mode.\n", protocolTypeName(type), channel);
+            return false;
+        }
+    }
+
+    static bb::rmt::SatBridge* bridge = nullptr;
+    bridge = new bb::rmt::SatBridge((MProtocol*)p, &Serial);
+    if(!bridge->begin()) { stream->printf("Could not start the bridge, staying in normal mode.\n"); delete bridge; bridge = nullptr; return false; }
+
+    // Text outside [...] lines is ignored by MSatProtocol, so these messages don't disturb the other end.
+    stream->printf("Sat Bridge mode: %s <-> USB serial. The remote stays in this mode until it is power cycled.\n", protocolTypeName(type));
+    String title = String("Sat Bridge\n") + protocolTypeName(type);
+    if(isLeftRemote) UI::ui.showMessage(title, 0, Display::YELLOW);
+
+    unsigned long lastStats = millis(), lastRadio = 0;
+    while(true) {   // the runloop doesn't run anymore: no console, no UI, no transmitting of our own
+        bridge->step();
+        if(millis() - lastRadio > 1000) { lastRadio = millis(); applyRadioParams(); }
+        if(millis() - lastStats > 5000) {
+            lastStats = millis();
+            bb::printf("SatBridge: %s ch %d, %lu to serial, %lu to radio, %lu invalid lines, %lu send failures\n",
+                       protocolTypeName(type), p->currentChannel(), bridge->packetsToSerial(), bridge->packetsToRadio(),
+                       bridge->invalidLines(), bridge->sendFailures());
+            if(isLeftRemote) UI::ui.showMessage(title + "\n" + String(bridge->packetsToSerial()) + " > USB\n" +
+                                                String(bridge->packetsToRadio()) + " > radio", 0, Display::YELLOW);
+        }
+        delay(1);
+    }
+    return true;   // not reached
 }
 
 bool RemoteSubsys::changeChannel(Protocol* proto, uint8_t channel) {

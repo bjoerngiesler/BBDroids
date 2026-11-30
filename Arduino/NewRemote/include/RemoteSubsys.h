@@ -65,6 +65,14 @@ public:
     void requestRightSync(unsigned long delayMS = 0);
     bool syncRightRemote(ConsoleStream* stream = nullptr);
 
+    //! Sat Bridge mode: forward everything between the radio protocol `type` (Monaco over XBee, ESP-NOW, BLE
+    //! or UDP) and the USB serial port, where the other end runs MSatProtocol (see bb::rmt::SatBridge). Uses
+    //! the current or interremote protocol if it has that type, else a stored one of that type (with its
+    //! channel), else a new one. `channel` != 0 switches the radio there first. Doesn't return -- the
+    //! remote's normal operation (runloop, console, UI) stops until it is power cycled. Returns false only if
+    //! the protocol couldn't be set up.
+    bool runSatBridge(ProtocolType type, uint8_t channel, ConsoleStream* stream);
+
 
 protected:
     //! Button functions, exposed in the parameter group "remote" as btn1Mode..btn4Mode, btnjoyMode
