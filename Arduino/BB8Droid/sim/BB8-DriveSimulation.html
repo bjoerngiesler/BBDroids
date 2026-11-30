@@ -115,7 +115,7 @@ summary{cursor:pointer;font:600 15px "Barlow Semi Condensed",Barlow,system-ui,sa
         <button id="bReset">Restart</button>
         <button id="bCourse">Load obstacle course</button>
         <button id="bRemote" title="Control the sim with a physical remote via a SimBridge board (BBRemotes/examples/SimBridge) on USB. Chrome / Edge only.">Connect remote</button>
-        <button id="bNetRemote" title="Control the sim with a remote over WiFi/UDP via udp_simbridge running on this computer (BBRemotes/examples/HostUDP). Shift-click to change the address.">Network remote</button>
+        <button id="bNetRemote" title="Control the sim with a remote or the Transmitter app through monaco_simbridge on this computer (BBRemotes/examples/MonacoHostTools): Wi-Fi, Bluetooth or a SatBridge. Reconnects by itself; click again to stop. Shift-click to change the address.">Network remote</button>
         <select id="sSpeed" aria-label="Time scale"><option value="1">Real time</option><option value="0.5">0.5×</option><option value="0.25">0.25×</option><option value="0.1">0.1×</option></select>
         <select id="sGround" aria-label="Ground"><option value="smooth">Smooth hard floor</option><option value="office">Low-pile office carpet</option><option value="living">Medium-pile living-room carpet</option><option value="custom" disabled>Custom (sliders)</option></select>
         <select id="sMode" aria-label="BBDroids drive mode"><option value="vel">Drive mode: velocity</option><option value="pos">Drive mode: position</option><option value="autopos">Drive mode: auto position</option></select>
@@ -1069,7 +1069,9 @@ function parseRemoteLine(line) {
 function updateRemoteButton() {
   for (const [id, kind, idle] of [['bRemote', 'serial', 'Connect remote'], ['bNetRemote', 'net', 'Network remote']]) {
     const b = $(id), mine = remote.connected && remote.kind === kind;
-    b.textContent = !mine ? idle : remoteFresh() ? 'Remote: live' : 'Remote: no data';
+    // only when it changes: Safari drops a click if the text under the pointer is replaced between press and release
+    const text = !mine ? idle : remoteFresh() ? (kind === 'net' && netDelay.shown >= 0 ? `Remote: live, ${Math.max(0, Math.round(netDelay.shown))} ms` : 'Remote: live') : netRemoteWaiting() ? 'Waiting for SimBridge' : 'Remote: no data';
+    if (b.textContent !== text) b.textContent = text;
     b.classList.toggle('on', mine && remoteFresh());
   }
 }
@@ -1111,22 +1113,53 @@ function sendTelemetry(now) {
 }
 $('bRemote').onclick = connectRemote;
 
-// Network remote: udp_simbridge (BBRemotes/examples/HostUDP) receives the remote over Monaco/UDP and serves the
-// same BBR/TEL lines over a local WebSocket. Shift-click the button to change the address.
+// Network remote: monaco_simbridge (BBRemotes/examples/MonacoHostTools) receives a remote or the Transmitter app over
+// Monaco (Wi-Fi, Bluetooth or a SatBridge) and serves the same BBR/TEL lines over a local WebSocket. Once switched on,
+// it reconnects every 2 s while monaco_simbridge isn't running (yet, or after a restart); click again to switch it
+// off. Shift-click to change the address.
+let netRemote = null; // {url, ws, timer} while switched on
 function connectNetRemote(ev) {
-  if (remote.connected) return;
+  if (netRemote) { stopNetRemote(); return; }
+  if (remote.connected) return; // the serial remote is in use
   let url = localStorage.getItem('bbrSimBridgeWs') || 'ws://localhost:7702';
-  if (ev && ev.shiftKey) { url = prompt('udp_simbridge WebSocket address:', url); if (!url) return; localStorage.setItem('bbrSimBridgeWs', url); }
-  let ws, opened = false;
-  try { ws = new WebSocket(url); } catch (e) { alert(`Invalid address ${url}`); return; }
+  if (ev && ev.shiftKey) { url = prompt('monaco_simbridge WebSocket address:', url); if (!url) return; localStorage.setItem('bbrSimBridgeWs', url); }
+  netRemote = {url, ws: null, timer: 0};
   remote.connected = true; remote.kind = 'net';
-  ws.onopen = () => { opened = true; remote.send = line => { if (ws.readyState === 1) ws.send(line); }; };
-  ws.onmessage = e => { for (const l of String(e.data).split('\n')) parseRemoteLine(l.trim()); };
+  openNetRemote();
+}
+function openNetRemote() {
+  const nr = netRemote; if (!nr) return;
+  let ws;
+  try { ws = new WebSocket(nr.url); } catch (e) { alert(`Invalid address ${nr.url}`); stopNetRemote(); return; }
+  nr.ws = ws;
+  ws.onopen = () => { remote.send = line => { if (ws.readyState === 1) ws.send(line); }; };
+  // Each message is confirmed with "ACK <its T>": monaco_simbridge sends the next one only then, merged to the newest state.
+  // A busy page handles about one message per frame; without this, messages would queue up and the remote lag.
+  // "T <ms>" says when monaco_simbridge sent the message (same computer, same clock): the delay on the button.
+  ws.onmessage = e => {
+    let stamp = '';
+    for (const l of String(e.data).split('\n')) { const t = l.trim(); if (t.startsWith('T ')) { stamp = t.slice(2); noteNetDelay(Date.now() - +stamp); } else parseRemoteLine(t); }
+    if (ws.readyState === 1) ws.send(stamp ? `ACK ${stamp}\n` : 'ACK\n');
+  };
   ws.onclose = () => {
-    remote.connected = false; remote.t = 0; remote.send = null;
-    if (!opened) alert(`Could not connect to ${url} -- is udp_simbridge running? (BBRemotes/examples/HostUDP)`);
+    if (netRemote !== nr || nr.ws !== ws) return;
+    remote.t = 0; remote.send = null;
+    nr.timer = setTimeout(openNetRemote, 2000);
   };
 }
+function stopNetRemote() {
+  const nr = netRemote; netRemote = null;
+  if (nr) { clearTimeout(nr.timer); if (nr.ws) { nr.ws.onclose = null; nr.ws.close(); } }
+  remote.connected = false; remote.t = 0; remote.send = null;
+}
+// Delay from monaco_simbridge to this page: the largest of the last second, shown on the button
+const netDelay = {max: 0, shown: -1, t: 0};
+function noteNetDelay(d) {
+  const now = performance.now();
+  netDelay.max = Math.max(netDelay.max, d);
+  if (now - netDelay.t > 1000) { netDelay.shown = netDelay.max; netDelay.max = 0; netDelay.t = now; }
+}
+const netRemoteWaiting = () => remote.kind === 'net' && !(netRemote && netRemote.ws && netRemote.ws.readyState === 1);
 $('bNetRemote').onclick = connectNetRemote;
 let domeH = 0; // dome rotation in degrees, positive = to the left (cosmetic)
 const remoteHead = () => ({p: -clamp1(remote.vals.headP) * 180, r: -clamp1(remote.vals.headR) * 180, h: -clamp1(remote.vals.headH) * 180});

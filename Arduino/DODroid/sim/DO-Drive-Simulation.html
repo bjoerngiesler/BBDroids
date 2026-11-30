@@ -106,7 +106,7 @@ summary{cursor:pointer;font:600 15px var(--fc);padding:4px 0;min-height:32px}
       <div class="btns">
         <button id="bDrive" class="on">Drive on</button>
         <button id="bRemote" title="Control the sim with a physical remote via a SimBridge board (BBRemotes/examples/SimBridge) on USB. Chrome / Edge only.">Connect remote</button>
-        <button id="bNetRemote" title="Control the sim with a remote over WiFi/UDP via udp_simbridge running on this computer (BBRemotes/examples/HostUDP). Shift-click to change the address.">Network remote</button>
+        <button id="bNetRemote" title="Control the sim with a remote or the Transmitter app through monaco_simbridge on this computer (BBRemotes/examples/MonacoHostTools): Wi-Fi, Bluetooth or a SatBridge. Reconnects by itself; click again to stop. Shift-click to change the address.">Network remote</button>
         <button id="bPause">Pause</button>
         <button id="bReset">Restart</button>
         <button id="bCourse">Load obstacle course</button>
@@ -776,7 +776,9 @@ function parseRemoteLine(line) {
 function updateRemoteButton() {
   for (const [id, kind, idle] of [['bRemote', 'serial', 'Connect remote'], ['bNetRemote', 'net', 'Network remote']]) {
     const b = $(id), mine = remote.connected && remote.kind === kind;
-    b.textContent = !mine ? idle : remoteFresh() ? 'Remote: live' : 'Remote: no data';
+    // only when it changes: Safari drops a click if the text under the pointer is replaced between press and release
+    const text = !mine ? idle : remoteFresh() ? (kind === 'net' && netDelay.shown >= 0 ? `Remote: live, ${Math.max(0, Math.round(netDelay.shown))} ms` : 'Remote: live') : netRemoteWaiting() ? 'Waiting for SimBridge' : 'Remote: no data';
+    if (b.textContent !== text) b.textContent = text;
     b.classList.toggle('on', mine && remoteFresh());
   }
 }
@@ -819,22 +821,53 @@ function sendTelemetry(now) {
 }
 $('bRemote').onclick = connectRemote;
 
-// Network remote: udp_simbridge (BBRemotes/examples/HostUDP) receives the remote over Monaco/UDP and serves the
-// same BBR/TEL lines over a local WebSocket. Shift-click the button to change the address.
+// Network remote: monaco_simbridge (BBRemotes/examples/MonacoHostTools) receives a remote or the Transmitter app over
+// Monaco (Wi-Fi, Bluetooth or a SatBridge) and serves the same BBR/TEL lines over a local WebSocket. Once switched on,
+// it reconnects every 2 s while monaco_simbridge isn't running (yet, or after a restart); click again to switch it
+// off. Shift-click to change the address.
+let netRemote = null; // {url, ws, timer} while switched on
 function connectNetRemote(ev) {
-  if (remote.connected) return;
+  if (netRemote) { stopNetRemote(); return; }
+  if (remote.connected) return; // the serial remote is in use
   let url = localStorage.getItem('bbrSimBridgeWs') || 'ws://localhost:7702';
-  if (ev && ev.shiftKey) { url = prompt('udp_simbridge WebSocket address:', url); if (!url) return; localStorage.setItem('bbrSimBridgeWs', url); }
-  let ws, opened = false;
-  try { ws = new WebSocket(url); } catch (e) { alert(`Invalid address ${url}`); return; }
+  if (ev && ev.shiftKey) { url = prompt('monaco_simbridge WebSocket address:', url); if (!url) return; localStorage.setItem('bbrSimBridgeWs', url); }
+  netRemote = {url, ws: null, timer: 0};
   remote.connected = true; remote.kind = 'net';
-  ws.onopen = () => { opened = true; remote.send = line => { if (ws.readyState === 1) ws.send(line); }; };
-  ws.onmessage = e => { for (const l of String(e.data).split('\n')) parseRemoteLine(l.trim()); };
+  openNetRemote();
+}
+function openNetRemote() {
+  const nr = netRemote; if (!nr) return;
+  let ws;
+  try { ws = new WebSocket(nr.url); } catch (e) { alert(`Invalid address ${nr.url}`); stopNetRemote(); return; }
+  nr.ws = ws;
+  ws.onopen = () => { remote.send = line => { if (ws.readyState === 1) ws.send(line); }; };
+  // Each message is confirmed with "ACK <its T>": monaco_simbridge sends the next one only then, merged to the newest state.
+  // A busy page handles about one message per frame; without this, messages would queue up and the remote lag.
+  // "T <ms>" says when monaco_simbridge sent the message (same computer, same clock): the delay on the button.
+  ws.onmessage = e => {
+    let stamp = '';
+    for (const l of String(e.data).split('\n')) { const t = l.trim(); if (t.startsWith('T ')) { stamp = t.slice(2); netDelay.stamp = +stamp; noteNetDelay(Date.now() - +stamp); } else parseRemoteLine(t); }
+    if (ws.readyState === 1) ws.send(stamp ? `ACK ${stamp}\n` : 'ACK\n');
+  };
   ws.onclose = () => {
-    remote.connected = false; remote.t = 0; remote.send = null;
-    if (!opened) alert(`Could not connect to ${url} -- is udp_simbridge running? (BBRemotes/examples/HostUDP)`);
+    if (netRemote !== nr || nr.ws !== ws) return;
+    remote.t = 0; remote.send = null;
+    nr.timer = setTimeout(openNetRemote, 2000);
   };
 }
+function stopNetRemote() {
+  const nr = netRemote; netRemote = null;
+  if (nr) { clearTimeout(nr.timer); if (nr.ws) { nr.ws.onclose = null; nr.ws.close(); } }
+  remote.connected = false; remote.t = 0; remote.send = null;
+}
+// Delay from monaco_simbridge to this page: the largest of the last second, shown on the button
+const netDelay = {max: 0, shown: -1, t: 0, stamp: 0}; // stamp: the newest message's T (for the readout)
+function noteNetDelay(d) {
+  const now = performance.now();
+  netDelay.max = Math.max(netDelay.max, d);
+  if (now - netDelay.t > 1000) { netDelay.shown = netDelay.max; netDelay.max = 0; netDelay.t = now; }
+}
+const netRemoteWaiting = () => remote.kind === 'net' && !(netRemote && netRemote.ws && netRemote.ws.readyState === 1);
 $('bNetRemote').onclick = connectNetRemote;
 function applyRemote() {
   if (!remote.connected) return;
@@ -1133,10 +1166,24 @@ function drawPlot(pl) {
 // ------------------------------------------------------------ main loop
 const readout = $('readout');
 let last = performance.now(), acc = 0, frame = 0;
+// Diagnostics for the network remote (readout): frames per second, simulated vs. real time, and the age of the
+// remote values a frame uses (from monaco_simbridge sending them to this frame), worst of the last second
+const diag = {t0: performance.now(), frames: 0, sim0: 0, ageMax: 0, fps: 0, rt: 0, age: 0};
+function updateDiag(now) {
+  diag.frames++;
+  if (remote.kind === 'net' && netDelay.stamp) diag.ageMax = Math.max(diag.ageMax, Date.now() - netDelay.stamp);
+  if (now - diag.t0 >= 1000) {
+    const dt = (now - diag.t0) / 1000;
+    diag.fps = diag.frames / dt; diag.rt = (sim.t - diag.sim0) / dt; diag.age = diag.ageMax;
+    diag.t0 = now; diag.frames = 0; diag.sim0 = sim.t; diag.ageMax = 0;
+    // to monaco_simbridge, which passes DIAG lines on to all its clients (for remote diagnosis)
+    if (remote.kind === 'net' && remote.send) remote.send(`DIAG dosim fps=${diag.fps.toFixed(1)} speed=${(diag.rt * 100).toFixed(0)}% age=${diag.age.toFixed(0)}ms delay=${Math.round(netDelay.shown)}ms vel=${stick.v.toFixed(2)} turn=${stick.r.toFixed(2)}\n`);
+  }
+}
 function loop(now) {
   const dtReal = Math.min(0.05, (now - last) / 1000); last = now;
   updateKeys(dtReal);
-  applyRemote(); updateRemoteButton();
+  applyRemote(); updateRemoteButton(); updateDiag(now);
   sim.input.vel = stick.v; sim.input.rot = stick.r; sim.input.lean = stick.lean;
   sim.input.headP = stick.hp * 45; sim.input.headH = stick.hh * 90; sim.input.headR = 0;
   if (remoteFresh()) { // like the firmware: remote inputs are unscaled angles, +-1 = +-180 deg
@@ -1156,7 +1203,7 @@ function loop(now) {
   update3d(); drawSide(); drawFront();
   if (frame++ % 2 === 0) PLOTS.forEach(drawPlot);
   const aL = sim.lateralAccel(), lim = sim.lateralLimit();
-  const rows = [...(course ? [['Cones hit', `${course.conesHit()} of ${course.cones.length}`]] : []), ['Mode', MODE_NAMES[sim.mode]], ['v over ground', `${(sim.qd[0] * 1000).toFixed(0)} mm/s`], ['v encoders', `${((sim.encL.filt + sim.encR.filt) / 2).toFixed(0)} mm/s`],
+  const rows = [...(remote.connected && remote.kind === 'net' ? [['Remote age', `${diag.age.toFixed(0)} ms`], ['Frame rate', `${diag.fps.toFixed(0)} fps`], ['Sim speed', `${(diag.rt * 100).toFixed(0)} % of real time`]] : []), ...(course ? [['Cones hit', `${course.conesHit()} of ${course.cones.length}`]] : []), ['Mode', MODE_NAMES[sim.mode]], ['v over ground', `${(sim.qd[0] * 1000).toFixed(0)} mm/s`], ['v encoders', `${((sim.encL.filt + sim.encR.filt) / 2).toFixed(0)} mm/s`],
     ['Pitch (IMU)', `${sim.pitchDeg().toFixed(1)}°`], ['PWM L / R', `${sim.pwmL.toFixed(0)} / ${sim.pwmR.toFixed(0)}`], ['Yaw rate', `${(sim.psiDot * R2D).toFixed(0)}°/s`],
     ['Lateral accel.', `${aL.toFixed(2)} of ${lim.toFixed(1)} m/s²`], ['CoG vs axle', `${(sim.cogAboveAxle() * 1000).toFixed(0)} mm`], ['Time', `${sim.t.toFixed(1)} s`]];
   readout.innerHTML = rows.map(([a, b]) => `<span>${a}</span><b${a === 'Lateral accel.' && Math.abs(aL) > lim ? ' class="warn"' : ''}>${b}</b>`).join('');
