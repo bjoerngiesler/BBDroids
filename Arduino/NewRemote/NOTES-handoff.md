@@ -1,4 +1,4 @@
-# NewRemote handoff notes (updated 2026-11-28)
+# NewRemote handoff notes (updated 2026-11-30)
 
 Open items only. Delete this file once they are resolved.
 
@@ -7,6 +7,40 @@ Open items only. Delete this file once they are resolved.
 Only `Display::text()` (and the logo command) wait for the display's acknowledgement; rect/line/circle etc. are sent without waiting. Big bursts (full redraws) can therefore lose commands. Mitigated by waiting in `text()` (stale acks are dropped first). If parts of the screen still go missing, let filled `Display::rect()` wait for its ack too.
 
 (The receive problem from 2026-11-27 is solved: Arduino core 3.3.x connects only TX when `setPins()` is called before the first `begin()`. The UARTs are now started with their pins in `begin()` in `main.cpp`. Diagnostic firmware: `pio run -e uartdiag -t upload`.)
+
+## Later: running XBee and ESP-NOW in the same remote
+
+For now, one radio per remote: XBee or ESP-NOW, for both the interremote link and the droid link.
+
+Measured 2026-11-30, both remotes on the desk: with the left remote sending ESP-NOW at 25 Hz (Wi-Fi channel 1), its own XBee (channel 18) lost most of the right remote's packets. The XBee loss depends on the ESP32's TX power (`wifi.txPower`, `rss wifi txpower <dBm>`):
+
+| ESP-NOW TX power | XBee loss from the right remote |
+|---|---|
+| 20 dBm (default) | 68.6 % (6.6 of 25 packets/s) |
+| 11 dBm | 1.7 % |
+| 5 dBm, 2 dBm | 0.0 % |
+| ESP-NOW off | 0.0 % |
+
+The channels don't overlap: the ESP32 transmitter, a few centimeters from the XBee, overloads its receiver.
+
+To do:
+- **Long-range tests at a convention**, with lots of other 2.4 GHz traffic:
+  - ESP-NOW and XBee at reduced ESP32 power;
+  - range remote ↔ droid;
+  - loss with `rss linkstats`;
+  - spectrum with Node Network > Channel...
+- **Then decide** between:
+  - a lower default `wifi.txPower` when both radios run;
+  - coordinating the transmit times of the two radios;
+  - staying with one radio per link.
+- **Wi-Fi/UDP in the same remote** probably has the same effect (13 % XBee loss with UDP active, measured 2026-11-29).
+- **XBee MAC acknowledgements** (BBRemotes `TASK-xbee-acks.md`) will hide part of this loss through retries. Measure with and without them.
+
+## Incremental translation: second hardware test pending
+
+The first run (2026-11-29) failed: the gyro bias came from the moment of pressing the button, when the thumb jolts the remote. That is fixed (bias from rest phases, calibration window without the last ~80 ms), but not yet tested on the remote.
+
+Test: put the remote on the table for 2–3 s first, then 10 gestures of 30 cm each along two horizontal directions and up, with a fast double press between gestures. Record the console: each gesture prints a "Gesture ..." line. The button is configured with the parameter `remote.incrPosBtn`. `rss incpos` shows the state.
 
 ## Boot log
 
