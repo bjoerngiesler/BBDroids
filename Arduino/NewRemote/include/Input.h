@@ -1,6 +1,7 @@
 #if !defined(INPUT_H)
 #define INPUT_H
 
+#include "IncTranslation.h"
 #include <LibBB.h>
 #include <LibBBRemotes.h>
 
@@ -62,8 +63,16 @@ public:
 
   void setCalibration(const AxisCalib& hc, const AxisCalib& vc) { hCalib = hc; vCalib = vc; }
   void setDeadbandPercent(unsigned int db) { deadbandPercent_ = db; }
+  //! Incremental translation (see IncTranslation): while `btn` is held (or toggled on), the remote's movement
+  //! adds up; AccX/Y/Z then carry that position as PosX/Y/Z (+-1 = +-incPosRange). BUTTON_NONE: off.
   void setIncrementalPos(Button btn);
+  Button incrementalPos() { return incrementalPos_; }
+  //! Back to 0 -- also a fast double press of the button.
   void resetIncrementalPos();
+  IncTranslation& incTranslation() { return incTrans_; }
+  float incPosRange() { return incPosRange_; }
+  //! Start or end a gesture as if the button had been pressed or released (console tests).
+  void consoleGesture(bool begin);
   void setIncrementalRot(Button btn);
   Button incrementalRot() { return incrementalRot_; }
 
@@ -169,12 +178,15 @@ protected:
   Button incrementalPos_, incrementalRot_; 
   unsigned int deadbandPercent_;
   
-  unsigned long lastIncPosMicros_;
-  double incAccX_, incVelX_, incPosX_;
-  double incAccY_, incVelY_, incPosY_;
-  double incAccZ_, incVelZ_, incPosZ_;
+  IncTranslation incTrans_;
+  float incPosRange_ = 0.5f;            // m; parameter input.incPosRange
+  unsigned long lastImuMicros_ = 0;
+  unsigned long incPosPressMs_ = 0, incPosPressLenMs_ = ULONG_MAX;   // for the double press
+  bb::rmt::Transmitter* posNamedTrans_ = nullptr;                    // whose Acc axes carry our names
+  bool posNamed_ = false;
+  void updateIncrementalPos();
+  void printGesture();
   float incRotP_, incRotR_, incRotH_;
-  bb::HighPassFilter accXFilter_, accYFilter_, accZFilter_;
   bb::LowPassFilter joyHFilter_, joyVFilter_;
   bb::IMU imu_;
   unsigned long lastMotionMS_;

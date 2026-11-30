@@ -46,6 +46,8 @@ static const char *HELP =
 "\twifi txpower <dBm>                   Maximum Wi-Fi/ESP-NOW TX power (2..20 dBm) = parameter wifi.txPower\n"\
 "\tlinkstats                            Right remote link: packets received/missed since the last call\n"\
 "\tspectrum {current|inter}             Measure how busy each radio channel is (interrupts the link briefly)\n"\
+"\tincpos [reset|begin|end]             Incremental translation: position and last gesture, reset to 0, or a\n"\
+"\t                                     gesture without the button (for tests)\n"\
 "\tchannel {current|inter} [<ch>]       Show the channel, or move this node and all paired nodes to <ch>\n"\
 "\tparams query {current|inter} {<name>|<addr>} [<group>]\n"\
 "\t                                     Retrieve and list the parameters of a paired node over the network\n"\
@@ -262,6 +264,8 @@ Result RemoteSubsys::initialize() {
         g.add("btnjoyMode", buttonParams_.mode[4]).range(0, 1).help("0 = immediate, 1 = toggle").onChange(apply);
         g.add("incrRotBtn", buttonParams_.incrRotBtn).range(0, Input::BUTTON_NONE)
             .help("0..3 = Button 1..4, 4 = Joy, 8 = none").onChange(apply);
+        g.add("incrPosBtn", buttonParams_.incrPosBtn).range(0, Input::BUTTON_NONE)
+            .help("Incremental translation: 0..3 = Button 1..4, 4 = Joy, 8 = none").onChange(apply);
     }
 
 
@@ -659,6 +663,27 @@ Result RemoteSubsys::handleConsoleCommand(const std::vector<String>& words, Cons
         return handleParamsCommand(words, stream);
     }
 
+    if(words[0] == "incpos") {
+        if(words.size() == 2 && words[1] == "reset") { Input::inst.resetIncrementalPos(); return RES_OK; }
+        if(words.size() == 2 && (words[1] == "begin" || words[1] == "end")) {   // a gesture without the button, for tests
+            if(Input::inst.incrementalPos() > Input::BUTTON_JOY) { stream->printf("Incremental translation is off.\n"); return RES_CMD_FAILURE; }
+            Input::inst.consoleGesture(words[1] == "begin");
+            return RES_OK;
+        }
+        if(words.size() != 1) return RES_CMD_INVALID_ARGUMENT_COUNT;
+        IncTranslation& t = Input::inst.incTranslation();
+        IncTranslation::Vec3 p = t.position();
+        const IncTranslation::GestureStats& s = t.lastGesture();
+        Input::Button b = Input::inst.incrementalPos();
+        if(b > Input::BUTTON_JOY) stream->printf("Incremental translation is off (parameter remote.incrPosBtn).\n");
+        else stream->printf("Incremental translation on button %d, range +-%.2f m%s\n", int(b) + 1, Input::inst.incPosRange(), t.active() ? ", gesture running" : "");
+        stream->printf("Position (%.3f %.3f %.3f) m\n", p.x, p.y, p.z);
+        stream->printf("Last gesture: %.2f s, rest %s (dev %.3f g, %.1f dps), v_end %.3f m/s, zupt %d, moved (%.3f %.3f %.3f) m\n",
+                       s.durationS, s.restOK ? "ok" : "NOT ok", s.restAccelDevG, s.restGyroDevDps, s.vEnd.norm(), s.zuptCount,
+                       s.gesture.x, s.gesture.y, s.gesture.z);
+        return RES_OK;
+    }
+
     if(words[0] == "spectrum" || words[0] == "channel") {
         if(words.size() < 2) return RES_CMD_INVALID_ARGUMENT_COUNT;
         Protocol *proto = (words[1]=="current" ? current_ : (words[1]=="inter" ? interremote_ : nullptr));
@@ -827,14 +852,25 @@ void RemoteSubsys::applyButtonParams() {
     }
     // Only function buttons can do incremental rotation, not Confirm/Left/Right.
     if(buttonParams_.incrRotBtn > Input::BUTTON_JOY) buttonParams_.incrRotBtn = Input::BUTTON_NONE;
+    if(buttonParams_.incrPosBtn > Input::BUTTON_JOY) buttonParams_.incrPosBtn = Input::BUTTON_NONE;
+    if(buttonParams_.incrPosBtn == buttonParams_.incrRotBtn) buttonParams_.incrPosBtn = Input::BUTTON_NONE;   // one function per button
     Input::inst.setIncrementalRot(Input::Button(buttonParams_.incrRotBtn));
+    Input::inst.setIncrementalPos(Input::Button(buttonParams_.incrPosBtn));
 }
 
-bool RemoteSubsys::setButtonFunction(Input::Button btn, Input::ButtonMode mode, bool incrementalRot) {
+RemoteSubsys::ButtonFunction RemoteSubsys::buttonFunction(Input::Button btn) {
+    if(buttonParams_.incrRotBtn == unsigned(btn)) return FUNCTION_INC_ROT;
+    if(buttonParams_.incrPosBtn == unsigned(btn)) return FUNCTION_INC_POS;
+    return FUNCTION_NONE;
+}
+
+bool RemoteSubsys::setButtonFunction(Input::Button btn, Input::ButtonMode mode, ButtonFunction function) {
     if(btn > Input::BUTTON_JOY) return false;
     buttonParams_.mode[btn] = mode;
-    if(incrementalRot) buttonParams_.incrRotBtn = btn;
-    else if(buttonParams_.incrRotBtn == unsigned(btn)) buttonParams_.incrRotBtn = Input::BUTTON_NONE;
+    if(buttonParams_.incrRotBtn == unsigned(btn)) buttonParams_.incrRotBtn = Input::BUTTON_NONE;
+    if(buttonParams_.incrPosBtn == unsigned(btn)) buttonParams_.incrPosBtn = Input::BUTTON_NONE;
+    if(function == FUNCTION_INC_ROT) buttonParams_.incrRotBtn = btn;
+    if(function == FUNCTION_INC_POS) buttonParams_.incrPosBtn = btn;
     applyButtonParams();
     return ParameterRegistry::global().save();   // the UI saves on OK
 }

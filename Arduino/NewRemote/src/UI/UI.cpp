@@ -321,8 +321,8 @@ void UI::populateButtonModeMenu(Menu* menu) {
     menu->clear();
     menu->setName("Button Mode");
 
-    // Function buttons; the icon shows each one's mode and whether it does incremental rotation.
-    // Stored in the parameter group "remote" (btnNMode, incrRotBtn), saved on OK.
+    // Function buttons; the icon shows each one's mode and whether it does incremental rotation or translation.
+    // Stored in the parameter group "remote" (btnNMode, incrRotBtn, incrPosBtn), saved on OK.
     static const struct { Input::Button btn; const char* name; } BUTTONS[] = {
         {Input::BUTTON_1, "Button 1"}, {Input::BUTTON_2, "Button 2"}, {Input::BUTTON_3, "Button 3"},
         {Input::BUTTON_4, "Button 4"}, {Input::BUTTON_JOY, "Joy Btn"},
@@ -331,18 +331,18 @@ void UI::populateButtonModeMenu(Menu* menu) {
         Input::Button btn = b.btn;
         String name = b.name;
         bool toggle = Input::inst.buttonMode(btn) == Input::BUTTON_MODE_TOGGLE;
-        bool incRot = Input::inst.incrementalRot() == btn;
+        RemoteSubsys::ButtonFunction fn = RemoteSubsys::inst.buttonFunction(btn);
         menu->addEntry(name, [this, menu, btn, name](Widget*) {
-            buttonModeDialog_->setup(name, Input::inst.incrementalRot() == btn, Input::inst.buttonMode(btn));
-            buttonModeDialog_->setOKCallback([this, menu, btn](bool incRot, Input::ButtonMode mode) {
-                // At most one button does incremental rotation: checking it here moves it from any other button.
-                if(RemoteSubsys::inst.setButtonFunction(btn, mode, incRot) == false) {
+            buttonModeDialog_->setup(name, RemoteSubsys::inst.buttonFunction(btn), Input::inst.buttonMode(btn));
+            buttonModeDialog_->setOKCallback([this, menu, btn](RemoteSubsys::ButtonFunction fn, Input::ButtonMode mode) {
+                // Each function is on at most one button: checking it here moves it from any other button.
+                if(RemoteSubsys::inst.setButtonFunction(btn, mode, fn) == false) {
                     showMessage("Storing failed", 2000, Display::LIGHTRED1);
                 }
                 menu->enter();   // repopulate, so the icons are current
             });
             showDialog(buttonModeDialog_.get());
-        }, false, Icons::buttonIcon(toggle, incRot));
+        }, false, Icons::buttonIcon(toggle, fn == RemoteSubsys::FUNCTION_INC_ROT, fn == RemoteSubsys::FUNCTION_INC_POS));
     }
 }
 

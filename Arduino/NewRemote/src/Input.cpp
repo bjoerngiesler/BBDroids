@@ -209,20 +209,69 @@ bool Input::begin(const Pins& pins) {
 
   // Parameter names: at most 17 characters (MAX_PARAM_NAME_LEN), longer ones are rejected.
   ParameterRegistry::global().group("input").add("joyDeadband", deadbandPercent_).range(0, 15).help("Joystick deadband in percent").onChange([this](Parameter& p, Parameter::Source s) { this->setDeadbandPercent(p.asInt()); });
+  ParameterRegistry::global().group("input").add("incPosRange", incPosRange_).range(0.05f, 2.0f).help("Incremental translation: meters for full axis travel").onChange([this](Parameter& p, Parameter::Source s) { incTrans_.setLimit(incPosRange_); });
+  incTrans_.setLimit(incPosRange_);
 
 
   return imuOK() && mcpOK();
 }
 
 void Input::setIncrementalPos(Button btn) {
+  if(btn == incrementalPos_) return;
+  if(incTrans_.active()) incTrans_.end();
   incrementalPos_ = btn;
+  incPosPressLenMs_ = ULONG_MAX;
 }
 
 void Input::resetIncrementalPos() {
-  incAccX_ = 0; incAccY_ = 0; incAccZ_ = 0;
-  incVelX_ = 0; incVelY_ = 0; incVelZ_ = 0;
-  incPosX_ = 0; incPosY_ = 0; incPosZ_ = 0;
-  lastIncPosMicros_ = 0;
+  incTrans_.reset();
+  bb::printf("Incremental translation reset\n");
+}
+
+// Button edges: a gesture runs while the button's effective state is on (so toggle mode works); a fast
+// double press of the button itself resets the total.
+void Input::updateIncrementalPos() {
+  if(incrementalPos_ > BUTTON_JOY) return;
+  Button b = incrementalPos_;
+  unsigned long now = millis();
+  if(buttonsChanged[b] && buttons[b]) {
+    if(incPosPressLenMs_ < 300 && now - incPosPressMs_ < 500) resetIncrementalPos();
+    incPosPressMs_ = now;
+  } else if(buttonsChanged[b] && !buttons[b]) {
+    incPosPressLenMs_ = now - incPosPressMs_;
+  }
+  if(effectiveChanged_[b]) {
+    if(effective_[b]) {
+      float p, r, h;
+      if(!imu_.getFilteredPRH(p, r, h)) h = 0;
+      incTrans_.begin(h);
+    } else if(incTrans_.active()) {
+      incTrans_.end();
+      printGesture();
+    }
+  }
+}
+
+void Input::consoleGesture(bool begin) {
+  if(begin && !incTrans_.active()) {
+    float p, r, h;
+    if(!imu_.getFilteredPRH(p, r, h)) h = 0;
+    incTrans_.begin(h);
+  } else if(!begin && incTrans_.active()) {
+    incTrans_.end();
+    printGesture();
+  }
+}
+
+void Input::printGesture() {
+  const IncTranslation::GestureStats& s = incTrans_.lastGesture();
+  IncTranslation::Vec3 p = incTrans_.position();
+  char bias[24];
+  if(s.restBias) snprintf(bias, sizeof(bias), "rest %.0fs ago", s.restBiasAgeS);
+  else snprintf(bias, sizeof(bias), "from press");
+  bb::printf("Gesture %.2f s%s (rest dev %.3f g %.1f dps, bias %s), v_end %.3f m/s, zupt %d, moved (%.3f %.3f %.3f) m, total (%.3f %.3f %.3f) m\n",
+             s.durationS, s.restOK ? "" : " NOT AT REST", s.restAccelDevG, s.restGyroDevDps, bias, s.vEnd.norm(), s.zuptCount,
+             s.gesture.x, s.gesture.y, s.gesture.z, p.x, p.y, p.z);
 }
   
 void Input::setButtonMode(Button btn, ButtonMode mode) {
@@ -329,18 +378,16 @@ void Input::update() {
       lastMotionMS_ = millis();
     }
 
-    incAccX_ = accXFilter_.filter(aX); if(fabs(incAccX_)<.1) incAccX_=0; 
-    incAccY_ = accYFilter_.filter(aY); if(fabs(incAccY_)<.1) incAccY_=0; 
-    incAccZ_ = accZFilter_.filter(aZ); if(fabs(incAccZ_)<.1) incAccZ_=0; 
-        
-    if(lastIncPosMicros_ != 0) {
-      double dt = (micros() - lastIncPosMicros_)/1e6;
-      incVelX_ += incAccX_*dt; incVelY_ += incAccY_*dt; incVelZ_ += incAccZ_*dt;
-      incPosX_ += incVelX_*dt + (incAccX_*dt)*(incAccX_*dt)/2.0;
-      incPosY_ += incVelY_*dt + (incAccY_*dt)*(incAccY_*dt)/2.0;
-      incPosZ_ += incVelZ_*dt + (incAccZ_*dt)*(incAccZ_*dt)/2.0;
+    // Incremental translation gets the raw samples (g, deg/s, same body frame) -- not the gravity-corrected
+    // acceleration above, whose attitude filter is pulled off by the motion itself.
+    if(incrementalPos_ <= BUTTON_JOY) {
+      float ax, ay, az, gp, gr, gh;
+      unsigned long nowUs = micros();
+      float dt = lastImuMicros_ == 0 ? 0 : (nowUs - lastImuMicros_) / 1e6f;
+      lastImuMicros_ = nowUs;
+      if(imu_.getAccelMeasurement(ax, ay, az) && imu_.getGyroMeasurement(gp, gr, gh))
+        incTrans_.addSample(IncTranslation::Vec3(ax, ay, az), IncTranslation::Vec3(gp, gr, gh), dt);
     }
-    lastIncPosMicros_ = micros();
   }
 
   #if defined(ARDUINO_ARCH_ESP32) // ESP reads buttons from the MCP expander. Non-ESP does it from the interrupt routine block above.
@@ -394,12 +441,7 @@ void Input::update() {
     }
   }
 
-  if(incrementalPos_ < buttons.size()) {
-    if(buttonsChanged[incrementalPos_]) {
-      resetIncrementalPos();
-    } else if(buttons[incrementalPos_]) {
-    }
-  }
+  updateIncrementalPos();
 
   if(imu_.available()) {
     imu_.getFilteredPRH(rotP, rotR, rotH);
@@ -587,9 +629,27 @@ Result Input::updateTransmitter(bb::rmt::Transmitter* trans) {
   trans->setAxisValue(rotPAxis, rotP, bb::rmt::UNIT_DEGREES_CENTERED);
   trans->setAxisValue(rotHAxis, rotH, bb::rmt::UNIT_DEGREES_CENTERED);
     
-  trans->setAxisValue(accXAxis, aX, bb::rmt::UNIT_UNITY_CENTERED);
-  trans->setAxisValue(accYAxis, aY, bb::rmt::UNIT_UNITY_CENTERED);
-  trans->setAxisValue(accZAxis, aZ, bb::rmt::UNIT_UNITY_CENTERED);
+  // With incremental translation, the Acc axes carry the position instead (named PosX/Y/Z). Renamed here, on
+  // the live transmitter, when the button configuration changes.
+  bool posMode = incrementalPos_ <= BUTTON_JOY;
+  if(trans != posNamedTrans_ || posMode != posNamed_) {
+    trans->setAxisName(accXAxis, posMode ? "PosX" : "AccX");
+    trans->setAxisName(accYAxis, posMode ? "PosY" : "AccY");
+    trans->setAxisName(accZAxis, posMode ? "PosZ" : "AccZ");
+    posNamedTrans_ = trans;
+    posNamed_ = posMode;
+  }
+  if(posMode) {
+    IncTranslation::Vec3 p = incTrans_.position();
+    float r = incPosRange_ > 0.01f ? incPosRange_ : 0.01f;
+    trans->setAxisValue(accXAxis, constrain(p.x / r, -1.0f, 1.0f), bb::rmt::UNIT_UNITY_CENTERED);
+    trans->setAxisValue(accYAxis, constrain(p.y / r, -1.0f, 1.0f), bb::rmt::UNIT_UNITY_CENTERED);
+    trans->setAxisValue(accZAxis, constrain(p.z / r, -1.0f, 1.0f), bb::rmt::UNIT_UNITY_CENTERED);
+  } else {
+    trans->setAxisValue(accXAxis, aX, bb::rmt::UNIT_UNITY_CENTERED);
+    trans->setAxisValue(accYAxis, aY, bb::rmt::UNIT_UNITY_CENTERED);
+    trans->setAxisValue(accZAxis, aZ, bb::rmt::UNIT_UNITY_CENTERED);
+  }
 
   trans->setAxisValue(pot1Axis, pot1, bb::rmt::UNIT_UNITY);
   trans->setAxisValue(pot2Axis, pot2, bb::rmt::UNIT_UNITY);

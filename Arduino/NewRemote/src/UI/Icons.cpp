@@ -58,6 +58,15 @@ static void drawSwitch(int x, int y, uint8_t fg) {
     Display::display.circle(x+12, y+13, 2, fg, true);           // knob, on
 }
 
+// Upper 7 rows (y..y+6): double-headed arrow -- moving.
+static void drawTranslation(int x, int y, uint8_t fg) {
+    Display::display.line(x+1, y+3, x+14, y+3, fg);
+    Display::display.line(x+1, y+3, x+4, y+0, fg);
+    Display::display.line(x+1, y+3, x+4, y+6, fg);
+    Display::display.line(x+14, y+3, x+11, y+0, fg);
+    Display::display.line(x+14, y+3, x+11, y+6, fg);
+}
+
 // Upper 7 rows (y..y+6): clockwise rotation arrow.
 static void drawRotation(int x, int y, uint8_t fg) {
     Display::display.circle(x+7, y+3, 3, fg, false);
@@ -69,10 +78,12 @@ const Icon Icons::BTN_IMMEDIATE = { 16, 18, [](int x, int y, uint8_t fg, uint8_t
 const Icon Icons::BTN_TOGGLE = { 16, 18, [](int x, int y, uint8_t fg, uint8_t bg) { drawSwitch(x, y, fg); }};
 const Icon Icons::BTN_IMMEDIATE_ROT = { 16, 18, [](int x, int y, uint8_t fg, uint8_t bg) { drawRotation(x, y, fg); drawPushButton(x, y, fg); }};
 const Icon Icons::BTN_TOGGLE_ROT = { 16, 18, [](int x, int y, uint8_t fg, uint8_t bg) { drawRotation(x, y, fg); drawSwitch(x, y, fg); }};
+const Icon Icons::BTN_IMMEDIATE_POS = { 16, 18, [](int x, int y, uint8_t fg, uint8_t bg) { drawTranslation(x, y, fg); drawPushButton(x, y, fg); }};
+const Icon Icons::BTN_TOGGLE_POS = { 16, 18, [](int x, int y, uint8_t fg, uint8_t bg) { drawTranslation(x, y, fg); drawSwitch(x, y, fg); }};
 
-const Icon* Icons::buttonIcon(bool toggle, bool incrementalRot) {
-    if(toggle) return incrementalRot ? &BTN_TOGGLE_ROT : &BTN_TOGGLE;
-    return incrementalRot ? &BTN_IMMEDIATE_ROT : &BTN_IMMEDIATE;
+const Icon* Icons::buttonIcon(bool toggle, bool incrementalRot, bool incrementalPos) {
+    if(toggle) return incrementalRot ? &BTN_TOGGLE_ROT : (incrementalPos ? &BTN_TOGGLE_POS : &BTN_TOGGLE);
+    return incrementalRot ? &BTN_IMMEDIATE_ROT : (incrementalPos ? &BTN_IMMEDIATE_POS : &BTN_IMMEDIATE);
 }
 
 const Icon Icons::BACK = { 16, 18, [](int x, int y, uint8_t fg, uint8_t bg) {

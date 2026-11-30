@@ -20,8 +20,8 @@ namespace Icons {
 
     //! Button modes, 16x18. Lower part: push button (immediate) or switch (toggle). The _ROT variants add a
     //! rotation arrow at the top, for the button that does incremental rotation.
-    extern const Icon BTN_IMMEDIATE, BTN_TOGGLE, BTN_IMMEDIATE_ROT, BTN_TOGGLE_ROT;
-    const Icon* buttonIcon(bool toggle, bool incrementalRot);
+    extern const Icon BTN_IMMEDIATE, BTN_TOGGLE, BTN_IMMEDIATE_ROT, BTN_TOGGLE_ROT, BTN_IMMEDIATE_POS, BTN_TOGGLE_POS;
+    const Icon* buttonIcon(bool toggle, bool incrementalRot, bool incrementalPos = false);
 };
 
 #endif // ICONS_H

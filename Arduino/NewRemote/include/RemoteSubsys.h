@@ -47,9 +47,12 @@ public:
     bool changeChannel(Protocol* proto, uint8_t channel);
     bool channelChangeInProgress() { return channelChangeInProgress_; }
 
-    //! Set a function button's mode and whether it does incremental rotation (at most one button does), apply it
-    //! to Input, and store it. For buttons 1..4 and Joy.
-    bool setButtonFunction(Input::Button btn, Input::ButtonMode mode, bool incrementalRot);
+    //! Set a function button's mode and function, apply it to Input, and store it. For buttons 1..4 and Joy.
+    //! What a function button does besides its state: nothing extra, incremental rotation, or incremental
+    //! translation. Each of the two is on at most one button: giving it to one takes it from any other.
+    enum ButtonFunction { FUNCTION_NONE = 0, FUNCTION_INC_ROT, FUNCTION_INC_POS };
+    bool setButtonFunction(Input::Button btn, Input::ButtonMode mode, ButtonFunction function);
+    ButtonFunction buttonFunction(Input::Button btn);
 
 
 protected:
@@ -59,6 +62,7 @@ protected:
     struct ButtonParams {
         unsigned int mode[5] = {0, 0, 0, 0, 0};    // index = Input::Button 0..4
         unsigned int incrRotBtn = Input::BUTTON_3;
+        unsigned int incrPosBtn = Input::BUTTON_NONE;
     } buttonParams_;
     Result handleParamsCommand(const std::vector<String>& words, ConsoleStream* stream);
     static bool findPairedNode(Protocol* proto, const std::string& nameOrAddr, NodeDescription& node);
