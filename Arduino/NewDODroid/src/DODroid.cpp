@@ -14,8 +14,8 @@
 DODroid DODroid::droid;
 DOParams DODroid::params_;
 bb::ConfigStorage::HANDLE DODroid::paramsHandle_;
-bb::ConfigStorage::HANDLE DODroid::pairingHandle_;
-bb::rmt::StorageBlock DODroid::pairingBlock_;
+bb::ConfigStorage::HANDLE DODroid::remoteStateHandle_;
+bb::rmt::StorageBlock DODroid::remoteState_;
 static head::Parameters headParameters_;
 static int eyesOffset_ = 0;
 
@@ -229,30 +229,30 @@ Result DODroid::initialize(Uart* remoteUart) {
 
   receiver_->setDataFinishedCallback([this](const NodeAddr& addr, uint8_t seqnum) { dataFinishedCB(addr, seqnum); });
 
-  // Pairing survives restarts (the receiver ignores unpaired transmitters). Uploading new firmware erases the
-  // flash, so pair the remotes again once after that.
-  pairingHandle_ = ConfigStorage::storage.reserveBlock("pairing", sizeof(pairingBlock_), (uint8_t*)&pairingBlock_);
-  if(pairingHandle_ == 0) {
-    LOG(LOG_ERROR, "No storage left for the pairing (%d bytes) -- remotes must be paired after every restart\n", sizeof(pairingBlock_));
-  } else if(ConfigStorage::storage.blockIsValid(pairingHandle_) && ConfigStorage::storage.readBlock(pairingHandle_) == RES_OK &&
-            pairingBlock_.isValid() && protocol_.deserialize(pairingBlock_)) {
-    LOG(LOG_INFO, "Restored pairing with %d node(s)\n", protocol_.pairedNodes().size());
+  // Pairing, mixes (also those changed from a remote) and the channel survive restarts; BBRemotes saves them
+  // by itself whenever they change. Uploading new firmware erases the MKR's flash, so pair the remotes again
+  // once after that.
+  remoteStateHandle_ = ConfigStorage::storage.reserveBlock("bbremotes", sizeof(remoteState_), (uint8_t*)&remoteState_);
+  if(remoteStateHandle_ == 0) {
+    LOG(LOG_ERROR, "No storage left for pairing and mixes (%d bytes) -- remotes must be paired after every restart\n", sizeof(remoteState_));
   } else {
-    LOG(LOG_INFO, "No stored pairing -- pair the remotes\n");
+    protocol_.setStorageFunctions(
+      [](void* data, size_t size) {
+        if(size != sizeof(remoteState_) || !ConfigStorage::storage.blockIsValid(remoteStateHandle_) ||
+           ConfigStorage::storage.readBlock(remoteStateHandle_) != RES_OK) return false;
+        memcpy(data, &remoteState_, size);
+        return true;
+      },
+      [](const void* data, size_t size) {
+        if(size != sizeof(remoteState_)) return false;
+        memcpy(&remoteState_, data, size);
+        if(ConfigStorage::storage.writeBlock(remoteStateHandle_) != RES_OK) return false;
+        return ConfigStorage::storage.commit() == RES_OK;
+      });
+    protocol_.restore();
   }
-  protocol_.setPairingCallback([this](Protocol*, const NodeDescription&) { savePairing(); });
-  protocol_.setUnpairingCallback([this](Protocol*, const NodeDescription&) { savePairing(); });
 
   return Subsystem::initialize();
-}
-
-void DODroid::savePairing() {
-  if(pairingHandle_ == 0) return;
-  protocol_.serialize(pairingBlock_);
-  pairingBlock_.seal();
-  ConfigStorage::storage.writeBlock(pairingHandle_);
-  ConfigStorage::storage.commit();
-  LOG(LOG_INFO, "Stored pairing with %d node(s)\n", protocol_.pairedNodes().size());
 }
 
 Result DODroid::start(ConsoleStream* stream) {

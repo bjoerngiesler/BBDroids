@@ -16,10 +16,9 @@ public:
   static DODroid droid;
   static DOParams params_;
   static bb::ConfigStorage::HANDLE paramsHandle_;
-  // The remote protocol's pairing, kept across restarts: the receiver only accepts paired transmitters.
-  static bb::ConfigStorage::HANDLE pairingHandle_;
-  static bb::rmt::StorageBlock pairingBlock_;
-  void savePairing();
+  // The remote protocol's stored state (pairing, mixes, channel), saved by BBRemotes whenever it changes.
+  static bb::ConfigStorage::HANDLE remoteStateHandle_;
+  static bb::rmt::StorageBlock remoteState_;
 
   enum MotorStatus { // FIXME this probably needs to go somewhere else, closer to DCMotor or EncoderMotor?
     MOTOR_UNTESTED         = 0,

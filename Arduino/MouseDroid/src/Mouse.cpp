@@ -35,6 +35,10 @@ Result Mouse::initialize() {
     receiver_->setMix(sndInput2, AxisMix(12, INTERP_LIN_POSITIVE));
     receiver_->setMix(sndInput3, AxisMix(13, INTERP_LIN_POSITIVE));
     receiver_->setMix(sndInput4, AxisMix(14, INTERP_LIN_POSITIVE));
+    // Pairing and mixes (also those changed from a remote) survive restarts, in the ESP32's NVS; BBRemotes saves
+    // them by itself whenever they change.
+    useNVSStorage(protocol_);
+    protocol_.restore();
 
     receiver_->setDataFinishedCallback([this](const NodeAddr& addr, uint8_t seqnum) { dataFinishedCB(addr, seqnum); });
     protocol_.setCommTimeoutWatchdog(0.5, [this](Protocol* p, float s) { commTimeoutCB(p, s);});
