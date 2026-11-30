@@ -11,15 +11,26 @@ void SpectrumWidget::setChannels(const std::vector<uint8_t>& channels) {
 }
 
 void SpectrumWidget::setMeasurement(const SpectrumMeasurement& m) {
+    // Rows are only redrawn if their bar changes on screen -- the live view updates every few seconds.
+    bool unitChanged = m.unit != unit_;
     unit_ = m.unit;
-    for(auto& r: rows_) { r.measured = false; r.dirty = true; }
-    for(auto& c: m.channels) {
-        int i = rowIndex(c.channel);
-        if(i < 0) continue;
-        rows_[i].measured = true;
-        rows_[i].value = c.value;
+    for(auto& r: rows_) {
+        bool found = false;
+        for(auto& c: m.channels) {
+            if(c.channel != r.ch) continue;
+            found = true;
+            if(unitChanged || !r.measured || barLength(c.value) != barLength(r.value)) r.dirty = true;
+            r.measured = true;
+            r.value = c.value;
+        }
+        if(!found && r.measured) { r.measured = false; r.dirty = true; }
     }
     setNeedsContentsRedraw();
+}
+
+int SpectrumWidget::barLength(float value) const {
+    int len = lroundf(level(value) * (width_ - LABEL_W - MARKER_W - 2));
+    return len < 1 ? 1 : len;
 }
 
 void SpectrumWidget::clearMeasurement() {
@@ -42,14 +53,15 @@ void SpectrumWidget::setSelectedChannel(uint8_t ch) {
     markDirty(selected_);
 }
 
-void SpectrumWidget::moveSelection(int steps) {
-    if(rows_.empty()) return;
-    int i = rowIndex(selected_);
+bool SpectrumWidget::moveSelection(int steps) {
+    if(rows_.empty()) return false;
+    int i = rowIndex(selected_), from = i;
     if(i < 0) i = 0;
     i += steps;
     if(i < 0) i = 0;
     if(i >= int(rows_.size())) i = rows_.size() - 1;
     setSelectedChannel(rows_[i].ch);
+    return i != from;
 }
 
 void SpectrumWidget::setSelecting(bool selecting) {
@@ -143,8 +155,7 @@ void SpectrumWidget::drawRow(int i) {
 
     if(r.measured) {
         float l = level(r.value);
-        int len = lroundf(l * (bx2 - bx1 - 1));
-        if(len < 1) len = 1;   // a quiet channel still shows that it was measured
+        int len = barLength(r.value);   // at least 1: a quiet channel still shows that it was measured
         uint8_t col = l < 0.4f ? Display::GREEN : (l < 0.7f ? Display::YELLOW : Display::RED);
         Display::display.rect(bx1 + 1, y1 + 1, bx1 + len, y2 - 1 < y1 + 1 ? y1 + 1 : y2 - 1, col, true);
     } else {

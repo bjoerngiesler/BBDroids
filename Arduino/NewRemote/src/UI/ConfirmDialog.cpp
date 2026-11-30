@@ -54,6 +54,7 @@ void ConfirmDialog::takeInputFocus() {
     Input::inst.setLeftShortPressCallback([this]() { toggle(); });
     Input::inst.setRightShortPressCallback([this]() { toggle(); });
     Input::inst.setConfirmShortPressCallback([this]() { answer(yesFocused_); });
+    Input::inst.setLeftLongPressCallback([this]() { answer(false); });   // back, as in the menus
 }
 
 void ConfirmDialog::toggle() {

@@ -95,7 +95,8 @@ void ParamEditDialog::takeInputFocus() {
     Input::inst.clearCallbacks();
     Input::inst.setLeftShortPressCallback([this]() { if(editing_) change(-1); else move(-1); });
     Input::inst.setRightShortPressCallback([this]() { if(editing_) change(1); else move(1); });
-    Input::inst.setLeftLongPressCallback([this]() { if(editing_) change(-10); });
+    // long press Left: ten steps while editing, otherwise back as in the menus
+    Input::inst.setLeftLongPressCallback([this]() { if(editing_) change(-10); else UI::ui.hideDialog(); });
     Input::inst.setRightLongPressCallback([this]() { if(editing_) change(10); });
     Input::inst.setConfirmShortPressCallback([this]() { confirm(); });
     Input::inst.setEncTurnCallback([this](float enc) { encInput(enc); });

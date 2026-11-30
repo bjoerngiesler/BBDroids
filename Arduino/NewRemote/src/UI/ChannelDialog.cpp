@@ -6,6 +6,11 @@ using namespace bb::rmt;
 
 static const float ENC_STEP = 10.0;
 static const int SCANS = 3;   // per measurement, peak hold
+// Live view: the pause after a scan is three times its duration (XBee ~0.1 s, ESP-NOW ~1.3 s), at least this.
+static const unsigned long LIVE_MIN_INTERVAL_MS = 1000;
+static const unsigned long SLOW_SCAN_MS = 300;   // scans longer than this show an hourglass while they run
+static const int HOURGLASS_W = 6, HOURGLASS_H = 9;
+static const float DECAY_DB = 3.0f, DECAY_PERCENT = 0.7f;   // per live scan, so old peaks fade
 
 static const char* shortTypeName(ProtocolType t) {
     switch(t) {
@@ -29,7 +34,7 @@ ChannelDialog::ChannelDialog() {
     valueLabel_->setClipsText();
     for(auto& l: {goLabel_, scanLabel_, backLabel_}) { l->setAutosize(); l->setDrawsFrame(); }
     goLabel_->setTitle("Go");
-    scanLabel_->setTitle("Scan");
+    scanLabel_->setTitle("Hold");
     backLabel_->setTitle("Back");
 
     addWidget(titleLabel_);
@@ -59,7 +64,7 @@ void ChannelDialog::reposition() {
 
     int vy = by - rowH - 1;
     valueLabel_->setPosition(x() + 2, vy);
-    valueLabel_->setSize(width() - 4, rowH);
+    valueLabel_->setSize(width() - 4 - HOURGLASS_W - 2, rowH);   // room for the hourglass on the right
 
     int sy = y() + 2 + rowH + 1;
     spectrum_->setPosition(x() + 2, sy);
@@ -75,6 +80,7 @@ void ChannelDialog::setup(Protocol* proto, const String& linkName) {
     selecting_ = true;
     focused_ = ROW_CHANNEL;
     currentEnc_ = 0;
+    live_ = true;
     measure();
 }
 
@@ -85,25 +91,81 @@ void ChannelDialog::measure() {
         UI::ui.showMessage("Measuring...");
         // A scan is a snapshot (XBee: ~60 ms per channel) and catches bursty traffic such as Wi-Fi only by
         // chance -- show the busiest of a few scans per channel (both units: higher = busier).
-        SpectrumMeasurement peak;
+        shown_ = SpectrumMeasurement();
+        unsigned long start = millis();
         for(int i=0; i<SCANS; i++) {
             bb::Runloop::runloop.excuseOverrun();
             SpectrumMeasurement m;
-            if(!proto_->measureSpectrum(m)) continue;
-            if(!haveMeasurement_) { peak = m; haveMeasurement_ = true; continue; }
-            for(auto& c: m.channels) {
-                bool found = false;
-                for(auto& p: peak.channels) if(p.channel == c.channel) { if(c.value > p.value) p.value = c.value; found = true; }
-                if(!found) peak.channels.push_back(c);
-            }
+            if(proto_->measureSpectrum(m)) merge(m, false);
         }
-        if(haveMeasurement_) spectrum_->setMeasurement(peak);
+        scanDurationMs_ = (millis() - start) / SCANS;
+        if(haveMeasurement_) spectrum_->setMeasurement(shown_);
         else spectrum_->clearMeasurement();
         bb::Runloop::runloop.excuseOverrun();
     }
+    lastScanMs_ = millis();
     spectrum_->setCurrentChannel(proto_->currentChannel());
     setNeedsFullRedraw();   // the message covered us
     updateLabels();
+}
+
+// Peak hold: a channel shows the busier of the new scan and its old value; with `decay`, the old value fades
+// first (both units: higher = busier), so a burst stays visible for a few scans and then goes away.
+void ChannelDialog::merge(const SpectrumMeasurement& m, bool decay) {
+    if(!haveMeasurement_ || shown_.unit != m.unit) { shown_ = m; haveMeasurement_ = true; return; }
+    for(auto& c: m.channels) {
+        bool found = false;
+        for(auto& s: shown_.channels) {
+            if(s.channel != c.channel) continue;
+            found = true;
+            float old = s.value;
+            if(decay) old = (m.unit == SpectrumMeasurement::UNIT_DBM) ? old - DECAY_DB : old * DECAY_PERCENT;
+            s.value = c.value > old ? c.value : old;
+        }
+        if(!found) shown_.channels.push_back(c);
+    }
+}
+
+// One scan without the "Measuring..." message; only changed rows are redrawn.
+void ChannelDialog::liveScan() {
+    lastScanMs_ = millis();
+    if(proto_ == nullptr || !proto_->supportsSpectrumMeasurement()) return;
+    // A slow scan (ESP-NOW ~1.3 s) freezes the display: show an hourglass meanwhile.
+    bool slow = scanDurationMs_ > SLOW_SCAN_MS;
+    if(slow) drawHourglass(true);
+    bb::Runloop::runloop.excuseOverrun();
+    SpectrumMeasurement m;
+    if(proto_->measureSpectrum(m)) {
+        merge(m, true);
+        spectrum_->setMeasurement(shown_);
+    }
+    bb::Runloop::runloop.excuseOverrun();
+    scanDurationMs_ = millis() - lastScanMs_;
+    lastScanMs_ = millis();   // the pause counts from the end of the (blocking) scan
+    if(slow) drawHourglass(false);
+    spectrum_->setCurrentChannel(proto_->currentChannel());
+    updateLabels();
+}
+
+void ChannelDialog::drawHourglass(bool show) {
+    int hx = x() + width() - 2 - HOURGLASS_W, hy = valueLabel_->y() + (valueLabel_->height() - HOURGLASS_H) / 2;
+    Display::display.rect(hx, hy, hx + HOURGLASS_W - 1, hy + HOURGLASS_H - 1, Display::BLACK, true);
+    if(!show) return;
+    uint8_t c = Display::YELLOW;
+    int x2 = hx + HOURGLASS_W - 1, y2 = hy + HOURGLASS_H - 1, my = hy + HOURGLASS_H / 2;
+    Display::display.hline(hx, hy, HOURGLASS_W, c);                  // top and bottom caps
+    Display::display.hline(hx, y2, HOURGLASS_W, c);
+    Display::display.line(hx + 1, hy + 1, x2 - 2, my, c);             // glass: two funnels meeting in the middle
+    Display::display.line(x2 - 1, hy + 1, hx + 2, my, c);
+    Display::display.line(hx + 2, my, hx + 1, y2 - 1, c);
+    Display::display.line(x2 - 2, my, x2 - 1, y2 - 1, c);
+    Display::display.hline(hx + 1, y2 - 1, HOURGLASS_W - 2, c);       // sand at the bottom
+}
+
+Result ChannelDialog::draw() {
+    unsigned long pause = 3 * scanDurationMs_ > LIVE_MIN_INTERVAL_MS ? 3 * scanDurationMs_ : LIVE_MIN_INTERVAL_MS;
+    if(live_ && millis() - lastScanMs_ > pause) liveScan();
+    return MultiWidget::draw();
 }
 
 void ChannelDialog::updateLabels() {
@@ -117,6 +179,7 @@ void ChannelDialog::updateLabels() {
     valueLabel_->setTitle((selecting_ ? "[" + ch + "]" : "Ch" + ch) + " " + spectrum_->valueString(sel));
     valueLabel_->setHighlighted(focused_ == ROW_CHANNEL && !selecting_);
     spectrum_->setSelecting(selecting_);
+    scanLabel_->setTitle(live_ ? "Hold" : "Live");   // what pressing it does
     goLabel_->setHighlighted(focused_ == ROW_GO);
     scanLabel_->setHighlighted(focused_ == ROW_SCAN);
     backLabel_->setHighlighted(focused_ == ROW_BACK);
@@ -124,10 +187,21 @@ void ChannelDialog::updateLabels() {
 
 void ChannelDialog::takeInputFocus() {
     Input::inst.clearCallbacks();
-    Input::inst.setLeftShortPressCallback([this]() { if(selecting_) { spectrum_->moveSelection(-1); updateLabels(); } else move(-1); });
-    Input::inst.setRightShortPressCallback([this]() { if(selecting_) { spectrum_->moveSelection(1); updateLabels(); } else move(1); });
+    Input::inst.setLeftShortPressCallback([this]() { if(selecting_) stepSelection(-1); else move(-1); });
+    Input::inst.setRightShortPressCallback([this]() { if(selecting_) stepSelection(1); else move(1); });
+    Input::inst.setLeftLongPressCallback([]() { UI::ui.hideDialog(); });   // back, as in the menus
     Input::inst.setConfirmShortPressCallback([this]() { confirm(); });
     Input::inst.setEncTurnCallback([this](float enc) { encInput(enc); });
+}
+
+// Left/Right while picking a channel; past the ends, the selection is left -- to Go below, to Back above.
+void ChannelDialog::stepSelection(int dir) {
+    if(!spectrum_->moveSelection(dir)) {
+        selecting_ = false;
+        focused_ = dir > 0 ? ROW_GO : ROW_BACK;
+        currentEnc_ = 0;
+    }
+    updateLabels();
 }
 
 void ChannelDialog::move(int dir) {
@@ -156,7 +230,9 @@ void ChannelDialog::confirm() {
         go();
         break;
     case ROW_SCAN:
-        measure();
+        live_ = !live_;
+        if(live_) liveScan();
+        updateLabels();
         break;
     default:
         UI::ui.hideDialog();

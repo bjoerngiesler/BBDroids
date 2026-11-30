@@ -72,7 +72,8 @@ void MixCurveDialog::takeInputFocus() {
     Input::inst.setConfirmShortPressCallback([this](){confirm();});
     Input::inst.setLeftShortPressCallback([this](){ if(mix_->editing()) changeValue(-SMALL_STEP); else focusPrev(); });
     Input::inst.setRightShortPressCallback([this](){ if(mix_->editing()) changeValue(SMALL_STEP); else focusNext(); });
-    Input::inst.setLeftLongPressCallback([this](){ if(mix_->editing()) changeValue(-LARGE_STEP); });
+    // long press Left: large step while editing a point, otherwise back as in the menus
+    Input::inst.setLeftLongPressCallback([this](){ if(mix_->editing()) changeValue(-LARGE_STEP); else cancel(nullptr); });
     Input::inst.setRightLongPressCallback([this](){ if(mix_->editing()) changeValue(LARGE_STEP); });
     Input::inst.setEncTurnCallback([this](float enc){encInput(enc);});
 }

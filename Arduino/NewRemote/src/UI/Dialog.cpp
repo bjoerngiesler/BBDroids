@@ -117,6 +117,7 @@ void Dialog::takeInputFocus() {
     Input::inst.setLeftPressCallback([this](){focusPrev();});
     Input::inst.setRightPressCallback([this](){focusNext();});
     Input::inst.setEncTurnCallback([this](float enc){encInput(enc);});
+    Input::inst.setLeftLongPressCallback([this](){ cancel(nullptr); });   // back, as in the menus
 }
 
 void Dialog::focusNext() {

@@ -18,8 +18,8 @@ public:
     void setCurrentChannel(uint8_t ch);
     void setSelectedChannel(uint8_t ch);
     uint8_t selectedChannel() const { return selected_; }
-    //! Move the selection by `steps` rows, stopping at the ends.
-    void moveSelection(int steps);
+    //! Move the selection by `steps` rows, stopping at the ends. False if it was at the end already.
+    bool moveSelection(int steps);
     //! Selection is being chosen (yellow frame) or just shown (highlight color).
     void setSelecting(bool selecting);
 
@@ -40,6 +40,7 @@ protected:
     void markDirty(uint8_t ch);
     float level(float value) const;   // 0..1
     int pitch() const;
+    int barLength(float value) const;   // in pixels, as drawn
     void drawRow(int i);
     void drawLabels();
 
