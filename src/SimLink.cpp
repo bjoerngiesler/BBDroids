@@ -147,13 +147,13 @@ void SimLink::run() {
                     }
                 }
             }
-            // telemetry to the remote(s), 10 Hz -- the same values the browser simulation sends
-            if(now - lastTelemetry >= 0.1 && !names.empty()) {
-                lastTelemetry = now;
+            // telemetry to the remote(s), 25 Hz as NewDODroid (every 4th 100 Hz cycle) -- the browser simulation's values
+            if(now - lastTelemetry >= 0.04 && !names.empty()) {
+                lastTelemetry = now - lastTelemetry < 0.08 ? lastTelemetry + 0.04 : now;   // a steady 25 Hz, no drift
                 int mode = !driveOn_ ? 0 : sim_.p.driveMode == dosim::SET_VEL ? 1 : sim_.p.driveMode == dosim::SET_AUTOPOS ? 2 : 3;
                 double heading = fmod(fmod(sim_.psi * dosim::R2D, 360) + 360, 360);
                 char line[160];
-                snprintf(line, sizeof(line), "TEL speed=%.3f pitch=%.1f roll=0 heading=%.1f mode=%d", sim_.qd[0], sim_.pitchDeg(), heading, mode);
+                snprintf(line, sizeof(line), "TEL speed=%.3f pitch=%.2f roll=0 heading=%.1f mode=%d", sim_.qd[0], sim_.pitchDeg(), heading, mode);
                 Telemetry t;
                 if(simbridge::parseTelemetry(line, t)) protocol->sendTelemetry(t);
             }

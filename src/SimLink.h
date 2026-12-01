@@ -1,6 +1,6 @@
 // SimLink: the simulated droid -- a Monaco receiver with D-O's inputs and default mixes (as NewDODroid and
 // SimBridge) driving DOSim, on its own thread. The thread advances the simulation in real time (1 ms physics
-// steps), independent of how often the window draws, and sends telemetry back to the paired remote(s) at 10 Hz.
+// steps), independent of how often the window draws, and sends telemetry back to the paired remote(s) at 25 Hz (as NewDODroid).
 // The window reads snapshots and sets the keyboard input and the drive controls.
 #pragma once
 
