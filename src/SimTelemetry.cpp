@@ -38,14 +38,16 @@ void simtelemetry::registerChannels(SimLink& link) {
     ch(drive, "pwmR", TELEM_UNIT_PWM, 1.0f, [](const DOSim& s) { return s.pwmR; });
     ch(drive, "vel_setpoint", TELEM_UNIT_M_S, 0.001f, [](const DOSim& s) { return s.goalVel / 1000; });
     ch(drive, "vel_ramped", TELEM_UNIT_M_S, 0.001f, [](const DOSim& s) { return s.curVel / 1000; });
-    // Head: the servos (actual), + = counter-clockwise about the axis (pitch + = nose down)
+    // Head: the servos (actual), + = counter-clockwise about the axis (pitch + = nose down). A positive servo
+    // angle (firmware degrees) pitches the head nose up, but turns and rolls it counter-clockwise -- checked on
+    // the real droid (2026-12-01).
     TelemetryGroup& head = reg.group("head");
     ch(head, "pitch", TELEM_UNIT_RAD, 0.001f, [](const DOSim& s) { return -s.headPitchAct * D2R; });
-    ch(head, "heading", TELEM_UNIT_RAD, 0.001f, [](const DOSim& s) { return -s.headHeadingAct * D2R; });
-    ch(head, "roll", TELEM_UNIT_RAD, 0.001f, [](const DOSim& s) { return -s.headRollAct * D2R; });
+    ch(head, "heading", TELEM_UNIT_RAD, 0.001f, [](const DOSim& s) { return s.headHeadingAct * D2R; });
+    ch(head, "roll", TELEM_UNIT_RAD, 0.001f, [](const DOSim& s) { return s.headRollAct * D2R; });
     ch(head, "pitch_goal", TELEM_UNIT_RAD, 0.001f, [](const DOSim& s) { return -s.headPitch * D2R; });
-    ch(head, "heading_goal", TELEM_UNIT_RAD, 0.001f, [](const DOSim& s) { return -s.headHeading * D2R; });
-    ch(head, "roll_goal", TELEM_UNIT_RAD, 0.001f, [](const DOSim& s) { return -s.headRoll * D2R; });
+    ch(head, "heading_goal", TELEM_UNIT_RAD, 0.001f, [](const DOSim& s) { return s.headHeading * D2R; });
+    ch(head, "roll_goal", TELEM_UNIT_RAD, 0.001f, [](const DOSim& s) { return s.headRoll * D2R; });
     // Controller internals
     TelemetryGroup& ctrl = reg.group("ctrl");
     ch(ctrl, "mode", TELEM_UNIT_NONE, 1.0f, [](const DOSim& s) { return double(s.mode); });
