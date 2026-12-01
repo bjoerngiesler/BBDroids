@@ -15,6 +15,9 @@
 #include "SimLink.h"
 #include "DroidView.h"
 #include "SimParams.h"
+#include "SimTelemetry.h"
+#include "ModelAnimator.h"
+#include "ModelFiles.h"
 
 #include <SDL3/SDL.h>
 #include "imgui.h"
@@ -34,6 +37,8 @@
 using bb::rmt::ParameterRegistry;
 using bb::rmt::ParameterGroup;
 using bb::rmt::Parameter;
+using bb::rmt::TelemetryRegistry;
+using bb::rmt::TelemetryGroup;
 
 namespace ui {
     const ImU32 BG       = IM_COL32(14, 18, 24, 255);
@@ -50,7 +55,7 @@ namespace ui {
 
 struct AppOptions {
     SimOptions sim;
-    std::string dataDir, model, screenshot, tab;
+    std::string dataDir, model, screenshot, tab, urdf;
     bool zUp = false, simpleModel = false, headless = false;
     int turns = 0;
     double seconds = 0, screenshotAfter = 3;
@@ -62,7 +67,8 @@ static void usage() {
            "  --name <name>         what remotes see when they search (default: DOSim)\n"
            "  --model <file>        an OBJ or STL model instead of the built-in one (unarticulated)\n"
            "    --z-up, --turns <n> its up axis is z / turn it by n quarter turns\n"
-           "  --simple-model        the simple built-in D-O, even if the CAD model is compiled in\n"
+           "  --urdf <file>         this URDF model (default: the model \"DO\" from the model folders, see apps/models)\n"
+           "  --simple-model        the simple built-in D-O instead of the URDF model\n"
            "  --tab <tab>           open the panel on this tab: drive, droid (parameters) or physics\n"
            "  --data-dir <dir>      where pairing and mixes are kept (default: the app's settings folder)\n"
            "  --headless            no window: print the state once a second\n"
@@ -84,6 +90,7 @@ static bool parseArgs(int argc, char** argv, AppOptions& o) {
         else if(a == "--z-up") o.zUp = true;
         else if(a == "--turns") { if(!next(v)) return false; o.turns = atoi(v.c_str()); }
         else if(a == "--simple-model") o.simpleModel = true;
+        else if(a == "--urdf") { if(!next(o.urdf)) return false; }
         else if(a == "--tab") { if(!next(o.tab)) return false; }
         else if(a == "--data-dir") { if(!next(o.dataDir)) return false; }
         else if(a == "--headless") o.headless = true;
@@ -113,6 +120,7 @@ static void enterDataDir(AppOptions& o) {
 static int runHeadless(AppOptions& o) {
     SimLink link;
     simparams::registerDroidParameters(link);
+    simtelemetry::registerChannels(link);
     simparams::loadPhysics(link, "physics.txt");
     link.start(o.sim);
     double travelled = 0, lastX = 0;
@@ -410,13 +418,23 @@ int main(int argc, char** argv) {
         std::string err;
         if(!droid.loadFile(opt.model, opt.zUp, opt.turns, err)) modelStatus = err;
     }
+    // the URDF model (also what remotes are told to show), unless an OBJ/STL or the simple model was asked for
+    if(!droid.loaded() && !opt.simpleModel) {
+        std::string path = !opt.urdf.empty() ? opt.urdf : findDroidModel(opt.sim.modelName, "models");
+        std::string err;
+        if(!path.empty() && !droid.loadURDF(path, err)) modelStatus = err;
+        if(droid.isURDF()) printf("Model: %s\n", path.c_str());
+    }
     if(!droid.loaded() && (opt.simpleModel || !DroidView::haveBuiltinDO() || !droid.loadDO())) droid.loadSimpleDO();
     if(!modelStatus.empty()) fprintf(stderr, "%s -- showing the built-in model\n", modelStatus.c_str());
 
     SimLink link;
     simparams::registerDroidParameters(link);
+    simtelemetry::registerChannels(link);
     simparams::loadPhysics(link, "physics.txt");
     link.start(opt.sim);
+    ModelAnimator animator;
+    if(droid.isURDF()) animator.setModel(&droid.urdf());
 
     DroidView::Camera cam;
     cam.elevation = 16; cam.distance = 1.3f;
@@ -475,6 +493,24 @@ int main(int argc, char** argv) {
         float viewW = ds.x - 380 - 24;
         ImVec2 center(viewW / 2, ds.y * 0.55f);
         float focal = std::min(viewW, ds.y) * 1.1f;
+        if(droid.isURDF()) {
+            // the model's joints from the simulation's own telemetry channels, through the model's bindings --
+            // exactly what a transmitter does with the stream
+            std::map<std::string, float> channels;
+            TelemetryRegistry& treg = TelemetryRegistry::global();
+            for(uint8_t gi = 0; gi < treg.numGroups(); gi++) {
+                TelemetryGroup* g = treg.groupAt(gi);
+                for(uint8_t ci = 0; ci < g->numChannels(); ci++) channels[g->name() + "." + g->channelAt(ci)->name()] = g->channelAt(ci)->value();
+            }
+            ModelAnimator::Base base;
+            base.valid = true; base.speed = (float)s.xd; base.pitch = (float)s.pitch;
+            base.heading = (float)fmod(fmod(s.psi * dosim::R2D, 360) + 360, 360);
+            animator.update(dt, channels, base);
+            std::map<std::string, float> joints = animator.joints();
+            joints["base_x"] = joints["base_y"] = 0;   // the camera follows: the ground moves under the droid
+            DroidView::drawGround(bg, center, focal, cam, (float)-s.wheelRadius, animator.positionX(), -animator.positionY(), &s.trail);
+            droid.drawURDF(bg, center, focal, cam, joints, (float)-s.wheelRadius);
+        } else {
         DroidView::Pose pose;
         pose.yaw = (float)(s.psi * dosim::R2D);
         pose.bodyTilt = (float)(s.th * dosim::R2D);
@@ -484,6 +520,7 @@ int main(int argc, char** argv) {
         pose.headPitch = (float)s.headPitch; pose.headHeading = (float)s.headHeading; pose.headRoll = (float)s.headRoll;
         DroidView::drawGround(bg, center, focal, cam, (float)-s.wheelRadius, (float)s.wX, (float)s.wZ, &s.trail);
         droid.draw(bg, center, focal, cam, pose);
+        }
         if(s.paused) bg->AddText(ImVec2(24, 20), ui::ACCENT, "Paused (Space)");
         else if(s.timeScale != 1) { char b[40]; snprintf(b, sizeof b, "Slow motion: %.2gx", s.timeScale); bg->AddText(ImVec2(24, 20), ui::ACCENT, b); }
 

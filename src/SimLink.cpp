@@ -72,6 +72,8 @@ void SimLink::run() {
         snap_.error = "Could not start the transport (see the terminal output)";
         return;
     }
+    protocol->setDroidType(bb::rmt::DROID_TYPE_BALANCING_1AXIS);
+    protocol->setModelName(options_.modelName);
     Receiver* rx = protocol->createReceiver();
     simbridge::setupInputs(rx);
     if(!options_.stateFile.empty()) useFileStorage(*protocol, options_.stateFile);

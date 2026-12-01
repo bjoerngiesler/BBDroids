@@ -30,9 +30,9 @@ LDFLAGS  += $(SDL_LIBS) -lpthread
 
 LIBSRC   := $(shell find $(LIB) -name '*.cpp') $(HOST)/arduino_host.cpp
 IMGUISRC := imgui.cpp imgui_draw.cpp imgui_tables.cpp imgui_widgets.cpp backends/imgui_impl_sdl3.cpp backends/imgui_impl_sdlrenderer3.cpp
-APPSRC   := src/main.cpp src/SimLink.cpp src/SimParams.cpp src/DOSim.cpp
+APPSRC   := src/main.cpp src/SimLink.cpp src/SimParams.cpp src/SimTelemetry.cpp src/DOSim.cpp
 OBJ      := $(patsubst ../../%.cpp,$(BUILD)/bbr/%.o,$(LIBSRC)) $(patsubst %.cpp,$(BUILD)/imgui/%.o,$(IMGUISRC)) \
-            $(patsubst %.cpp,$(BUILD)/%.o,$(APPSRC)) $(BUILD)/tx/DroidView.o
+            $(patsubst %.cpp,$(BUILD)/%.o,$(APPSRC)) $(BUILD)/tx/DroidView.o $(BUILD)/tx/UrdfModel.o $(BUILD)/tx/ModelAnimator.o
 # Bluetooth LE backend: CoreBluetooth on macOS, BlueZ on Linux (libsystemd), else none. "make BLE=0": without BLE
 ifeq ($(shell uname),Darwin)
 OBJ      += $(BUILD)/bbr/host/ble_macos.o
@@ -59,7 +59,7 @@ $(BUILD)/imgui/%.o: $(IMGUI)/%.cpp Makefile
 	@mkdir -p $(dir $@)
 	$(CXX) $(CXXFLAGS) -w -c $< -o $@
 
-$(BUILD)/tx/DroidView.o: $(TX)/src/DroidView.cpp Makefile
+$(BUILD)/tx/%.o: $(TX)/src/%.cpp Makefile
 	@mkdir -p $(dir $@)
 	$(CXX) $(CXXFLAGS) -c $< -o $@
 

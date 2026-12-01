@@ -153,6 +153,12 @@ public:
     double lateralAccel() const { return qd[0] * psiDot; }
     double lateralLimit() const;
     double cogAboveAxle() const;
+    //! Wheel angles and rates relative to the chassis (what the encoders measure), rad and rad/s, + = rolling forward
+    double wheelAngleL() const { return relAngL_; }
+    double wheelAngleR() const { return relAngR_; }
+    double wheelRateL() const { return wheelRelL(); }
+    double wheelRateR() const { return wheelRelR(); }
+    double balanceOutput() const { return balOut; }
 
 private:
     struct Encoder { double ticks = 0, speed = 0, filt = 0, posMM = 0; LowPassFilter f{25, 100}; };

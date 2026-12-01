@@ -17,6 +17,7 @@ struct SimOptions {
     TransportOptions transport;
     std::string name = "DOSim";      // what remotes see when they search (BLE: 8 characters at most)
     std::string stateFile;           // pairing and mixes are kept here (empty: not kept)
+    std::string modelName = "DO";    // the model remotes are told to show (apps/models/<name>/model.urdf)
 };
 
 //! What the window shows, copied from the simulation thread
@@ -63,6 +64,8 @@ public:
     void setBoolParam(bool dosim::Params::* f, bool v);
 
     SimSnapshot snapshot();
+    //! Reads from the simulation under the lock (for telemetry channels)
+    template<class F> double read(F f) { std::lock_guard<std::mutex> l(mutex_); return f(sim_); }
 
 private:
     void run();
