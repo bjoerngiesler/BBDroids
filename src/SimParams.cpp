@@ -87,16 +87,16 @@ void registerDroidParameters(SimLink& link) {
     other(head, "aerial_anim", notSimulated.aerialAnim, -90, 90, 1, "Animation angle for aerials");
 
     ParameterGroup& fa = reg.group("fa");
-    sim(fa, "fa_neck_imu_pitch", &P::faNeckIMUPitch, -2, 2, 0.05, "Free Anim - neck on IMU pitch");
-    sim(fa, "fa_neck_imu_accel", &P::faNeckIMUAccel, -0.05, 0.05, 0.001, "Free Anim - neck on IMU accel (not simulated: no acceleration in the model)");
-    sim(fa, "fa_neck_sp_accel", &P::faNeckSPAccel, -0.05, 0.05, 0.001, "Free Anim - neck on accel setpoint");
-    sim(fa, "fa_neck_speed", &P::faNeckSpeed, -0.1, 0.1, 0.001, "Free Anim - neck on wheel speed");
-    sim(fa, "fa_neck_speed_sp", &P::faNeckSpeedSP, -0.1, 0.1, 0.001, "Free Anim - neck on wheel speed setpoint");
-    sim(fa, "fa_head_pitch_sp", &P::faHeadPitchSpeedSP, -0.05, 0.05, 0.001, "Free Anim - head pitch on wheel speed setpoint (firmware: fa_head_pitch_speed_sp)");
-    sim(fa, "fa_head_roll_turn", &P::faHeadRollTurn, -0.5, 0.5, 0.01, "Free Anim - head roll on turn speed");
-    sim(fa, "fa_heading_turn", &P::faHeadHeadingTurn, -0.5, 0.5, 0.01, "Free Anim - head heading on turn speed (firmware: fa_head_heading_turn)");
-    other(fa, "fa_aerial_speed", notSimulated.faAerialSpeedSP, -0.5, 0.5, 0.01, "Free Anim - aerial position on wheel speed setpoint");
-    other(fa, "fa_anneal_time", notSimulated.faHeadAnnealTime, 0, 5, 0.05, "Free Anim - head anneal time (firmware: fa_head_anneal_time)");
+    sim(fa, "fa_neck_imu_pitch", &P::faNeckIMUPitch, -4, 4, 0.05, "Free Anim - neck on IMU pitch");
+    sim(fa, "fa_neck_imu_accel", &P::faNeckIMUAccel, -0.1, 0.1, 0.001, "Free Anim - neck on IMU accel (not simulated: no acceleration in the model)");
+    sim(fa, "fa_neck_sp_accel", &P::faNeckSPAccel, -0.1, 0.1, 0.001, "Free Anim - neck on accel setpoint");
+    sim(fa, "fa_neck_speed", &P::faNeckSpeed, -0.2, 0.2, 0.001, "Free Anim - neck on wheel speed");
+    sim(fa, "fa_neck_speed_sp", &P::faNeckSpeedSP, -0.2, 0.2, 0.001, "Free Anim - neck on wheel speed setpoint");
+    sim(fa, "fa_head_pitch_sp", &P::faHeadPitchSpeedSP, -0.1, 0.1, 0.001, "Free Anim - head pitch on wheel speed setpoint (firmware: fa_head_pitch_speed_sp)");
+    sim(fa, "fa_head_roll_turn", &P::faHeadRollTurn, -1, 1, 0.01, "Free Anim - head roll on turn speed");
+    sim(fa, "fa_heading_turn", &P::faHeadHeadingTurn, -1, 1, 0.01, "Free Anim - head heading on turn speed (firmware: fa_head_heading_turn)");
+    other(fa, "fa_aerial_speed", notSimulated.faAerialSpeedSP, -1, 1, 0.01, "Free Anim - aerial position on wheel speed setpoint");
+    other(fa, "fa_anneal_time", notSimulated.faHeadAnnealTime, 0, 10, 0.05, "Free Anim - head anneal time (firmware: fa_head_anneal_time)");
 
     // the firmware defaults, before saved values are loaded
     for(uint8_t gi = 0; gi < reg.numGroups(); gi++) {

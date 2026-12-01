@@ -519,7 +519,7 @@ int main(int argc, char** argv) {
         while(SDL_PollEvent(&e)) {
             ImGui_ImplSDL3_ProcessEvent(&e);
             if(e.type == SDL_EVENT_QUIT) done = true;
-            if(e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat && !io.WantCaptureKeyboard) {
+            if(e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat && !io.WantTextInput) {   // (not while typing a value)
                 SimSnapshot s = link.snapshot();
                 if(e.key.scancode == SDL_SCANCODE_SPACE) link.setPaused(!s.paused);
                 if(e.key.scancode == SDL_SCANCODE_R) link.reset();
@@ -531,7 +531,8 @@ int main(int argc, char** argv) {
         // Keyboard: ramps towards the keys' value (3/s), back to 0 when released -- as in the browser simulation
         const bool* keys = SDL_GetKeyboardState(nullptr);
         auto keyAxis = [&](double& v, SDL_Scancode pos, SDL_Scancode neg, double rate) {
-            double goal = io.WantCaptureKeyboard ? 0 : (keys[pos] ? 1 : 0) - (keys[neg] ? 1 : 0);
+            // keeps driving while sliders are used -- only typing into a field takes the keys
+            double goal = io.WantTextInput ? 0 : (keys[pos] ? 1 : 0) - (keys[neg] ? 1 : 0);
             double d = goal - v, mx = rate * dt;
             v += std::max(-mx, std::min(mx, d));
         };
