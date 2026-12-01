@@ -8,6 +8,7 @@
 #include "Transport.h"
 
 #include <atomic>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -39,6 +40,12 @@ struct SimSnapshot {
     std::vector<dosim::Sample> log;  // the last 10 s
     bool paused = false;
     double timeScale = 1;
+    // obstacle course
+    bool course = false;
+    double groundHeight = 0;         // course surface under the droid
+    double seesawAngle = 0;
+    std::vector<bool> coneHit;
+    int conesHit = 0;
     int driveMode = dosim::SET_AUTOPOS;
 };
 
@@ -55,6 +62,8 @@ public:
     void setTimeScale(double scale);
     void setDriveMode(int setting);  // dosim::ModeSetting
     void reset();
+    //! Obstacle course on/off (resets the droid to the start)
+    void setCourse(bool on);
     int driveModeSetting();
 
     //! Parameters of the simulation (thread-safe; a change takes effect at once, the gains included)
@@ -78,6 +87,7 @@ private:
 
     std::mutex mutex_;               // guards everything below
     dosim::DOSim sim_;
+    std::unique_ptr<dosim::Course> course_;
     dosim::Input local_;
     bool driveOn_ = true, paused_ = false, resetReq_ = false;
     double timeScale_ = 1;

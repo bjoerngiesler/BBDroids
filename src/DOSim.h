@@ -8,12 +8,13 @@
 //      phi : neck absolute angle (neck + head above the axle; + = forward)
 //  - Yaw from the left/right wheel torque difference (1 DOF)
 //  - Firmware control from DODroid / LibBB reproduced (100 Hz loop, head and drive alternate -> 50 Hz each)
-//  - Flat ground (the browser version's obstacle course isn't ported yet)
+//  - Ground: flat, or the obstacle course (set `terrain`): the slope along the heading at the wheel contact
 #pragma once
 
 #include <cmath>
 #include <deque>
 #include <string>
+#include "Course.h"
 
 namespace dosim {
 
@@ -131,6 +132,8 @@ public:
 
     Params p;
     Input input;
+    const Course* terrain = nullptr;   //!< obstacle course, or nullptr for flat ground
+    double betaP = 0;                  //!< slope along the heading at the contact point (rad, + = rising ahead)
 
     // State (see the header comment)
     double t = 0;
@@ -147,8 +150,8 @@ public:
     double headPitchAct = 0, headHeadingAct = 0, headRollAct = 0;         // where the head servos are
     std::deque<Sample> log;                        // up to 1000 samples (20 s)
 
-    double pitchDeg() const { return -p.imuPitchSign * q[1] * R2D; }
-    double neckAbsDeg() const { return q[2] * R2D; }
+    double pitchDeg() const { return -p.imuPitchSign * (q[1] + betaP) * R2D; }   // relative to true vertical (slopes)
+    double neckAbsDeg() const { return (q[2] - betaP) * R2D; }
     double neckRel() const { return q[2] + q[1]; }
     double lateralAccel() const { return qd[0] * psiDot; }
     double lateralLimit() const;
@@ -178,6 +181,7 @@ private:
     Encoder encL_, encR_;
     double relAngL_ = 0, relAngR_ = 0;
     int seq_ = 0, modeKey_ = SET_AUTOPOS;
+    bool betaReady_ = false;
     double msNoInput_ = 0, posZero_ = 0, neckTarget_ = 0, lean_ = 0, ctrlAcc_ = 0, trailAcc_ = 0;
 };
 

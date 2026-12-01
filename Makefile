@@ -30,7 +30,7 @@ LDFLAGS  += $(SDL_LIBS) -lpthread
 
 LIBSRC   := $(shell find $(LIB) -name '*.cpp') $(HOST)/arduino_host.cpp
 IMGUISRC := imgui.cpp imgui_draw.cpp imgui_tables.cpp imgui_widgets.cpp backends/imgui_impl_sdl3.cpp backends/imgui_impl_sdlrenderer3.cpp
-APPSRC   := src/main.cpp src/SimLink.cpp src/SimParams.cpp src/SimTelemetry.cpp src/DOSim.cpp
+APPSRC   := src/main.cpp src/SimLink.cpp src/SimParams.cpp src/SimTelemetry.cpp src/DOSim.cpp src/Course.cpp
 OBJ      := $(patsubst ../../%.cpp,$(BUILD)/bbr/%.o,$(LIBSRC)) $(patsubst %.cpp,$(BUILD)/imgui/%.o,$(IMGUISRC)) \
             $(patsubst %.cpp,$(BUILD)/%.o,$(APPSRC)) $(BUILD)/tx/DroidView.o $(BUILD)/tx/UrdfModel.o $(BUILD)/tx/ModelAnimator.o
 # Bluetooth LE backend: CoreBluetooth on macOS, BlueZ on Linux (libsystemd), else none. "make BLE=0": without BLE
@@ -70,12 +70,13 @@ $(BUILD)/src/%.o: src/%.cpp Makefile
 $(APP): $(OBJ)
 	$(CXX) $^ $(LDFLAGS) -o $@
 
-$(BUILD)/dosim_check: test/dosim_check.cpp src/DOSim.cpp src/DOSim.h
+$(BUILD)/dosim_check: test/dosim_check.cpp src/DOSim.cpp src/DOSim.h src/Course.cpp
 	@mkdir -p $(BUILD)
-	$(CXX) -std=gnu++17 -O2 -Wall -o $@ test/dosim_check.cpp src/DOSim.cpp
+	$(CXX) -std=gnu++17 -O2 -Wall -o $@ test/dosim_check.cpp src/DOSim.cpp src/Course.cpp
 
 check: $(APP) $(BUILD)/dosim_check
 	@./$(BUILD)/dosim_check test/expected.csv
+	@./$(BUILD)/dosim_check --course test/expected_course.csv
 	@$(MAKE) -s -C $(TX) bbr_transmitter
 	@mkdir -p $(BUILD)/check && rm -f $(BUILD)/check/pairing_*; \
 	./$(APP) --headless --loopback --data-dir $(BUILD)/check --name SimCheck --seconds 9 > $(BUILD)/sim.log 2>&1 & simpid=$$!; \
@@ -87,6 +88,7 @@ check: $(APP) $(BUILD)/dosim_check
 JSC := /System/Library/Frameworks/JavaScriptCore.framework/Versions/Current/Helpers/jsc
 reference:
 	@if [ -x $(JSC) ]; then $(JSC) reference/scenario.js -- reference/dosim.js > test/expected.csv; else node reference/scenario.js > test/expected.csv; fi
+	@if [ -x $(JSC) ]; then $(JSC) reference/scenario.js -- reference/dosim.js course > test/expected_course.csv; else node reference/scenario.js course > test/expected_course.csv; fi
 	@echo "test/expected.csv regenerated from reference/dosim.js"
 
 clean:

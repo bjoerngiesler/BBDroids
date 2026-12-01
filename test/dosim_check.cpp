@@ -2,6 +2,7 @@
 // 0.1 s with test/expected.csv, which reference/scenario.js produced from the browser simulation's core.
 //   dosim_check [expected.csv]        exit code 0 if all values match within tolerance
 //   dosim_check --print               prints the C++ results in the same CSV format
+//   dosim_check --course expected_course.csv   25 s straight ahead over the obstacle course (slopes, seesaw)
 #include "../src/DOSim.h"
 #include <cstdio>
 #include <cstdlib>
@@ -12,6 +13,7 @@
 #include <vector>
 
 // [from t, vel, rot, lean, headP, headH, headR, driveOn] -- as in reference/scenario.js
+static const double COURSE_STEPS[][8] = {{0.0, 0, 0, 0, 0, 0, 0, 1}, {0.5, 1, 0, 0, 0, 0, 0, 1}};
 static const double STEPS[][8] = {
     {0.0, 0, 0, 0, 0, 0, 0, 1},
     {1.0, 1, 0, 0, 0, 0, 0, 1},
@@ -26,16 +28,26 @@ static const int NSTEPS = sizeof(STEPS) / sizeof(STEPS[0]);
 
 int main(int argc, char** argv) {
     bool print = argc > 1 && !strcmp(argv[1], "--print");
+    bool withCourse = argc > 1 && !strcmp(argv[1], "--course");
+    if(withCourse) { argv++; argc--; }
+    const double (*steps)[8] = withCourse ? COURSE_STEPS : STEPS;
+    const int nsteps = withCourse ? 2 : NSTEPS;
+    const int N = withCourse ? 250 : 100;
     std::vector<std::vector<double>> rows;
     dosim::DOSim sim;
+    dosim::Course course;
+    if(withCourse) sim.terrain = &course;
     int step = 0;
-    for(int i = 0; i <= 100; i++) {
+    for(int i = 0; i <= N; i++) {
         double t = i * 0.1;
-        while(step + 1 < NSTEPS && STEPS[step + 1][0] <= t + 1e-9) step++;
-        if(i > 0) sim.advance(0.1);
+        while(step + 1 < nsteps && steps[step + 1][0] <= t + 1e-9) step++;
+        if(i > 0) {
+            if(withCourse) for(int k = 0; k < 10; k++) { sim.advance(0.01); course.update(0.01, sim.wX, sim.wZ, sim.p.mw + sim.p.mc + sim.p.mHead); }
+            else sim.advance(0.1);
+        }
         rows.push_back({sim.t, sim.q[0], sim.q[1], sim.q[2], sim.qd[0], sim.psi, sim.wX, sim.wZ, sim.pwmL, sim.pwmR,
                         (double)sim.mode, sim.neckGoal, sim.headPitch, sim.headHeading});
-        const double* n = STEPS[step + 1 < NSTEPS && STEPS[step + 1][0] <= t + 0.1 + 1e-9 ? step + 1 : step];
+        const double* n = steps[step + 1 < nsteps && steps[step + 1][0] <= t + 0.1 + 1e-9 ? step + 1 : step];
         sim.input.vel = n[1]; sim.input.rot = n[2]; sim.input.lean = n[3];
         sim.input.headP = n[4]; sim.input.headH = n[5]; sim.input.headR = n[6]; sim.input.driveOn = n[7] != 0;
     }

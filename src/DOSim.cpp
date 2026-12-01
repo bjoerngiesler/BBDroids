@@ -40,7 +40,7 @@ double PID::update(double present, double dt) {
 
 // ---- DOSim
 void DOSim::reset() {
-    t = 0; seq_ = 0;
+    t = 0; seq_ = 0; betaP = 0; betaReady_ = false;
     for(int i = 0; i < 3; i++) q[i] = qd[i] = 0;
     psi = psiDot = wX = wZ = distL = distR = 0;
     trail.clear(); trail.push_back({0, 0}); trailAcc_ = 0;
@@ -182,9 +182,12 @@ void DOSim::deriv(const double s[7], double out[7]) {
     // rolling resistance: constant part (smoothed around v = 0, as in the BB-8 simulation) plus viscous part
     double roll = p.crr * (p.mw + p.mc + p.mHead) * G * tanh(xd / 0.02) + p.cRoll * xd;
     double Q0 = tau / p.r - roll, Q1 = tau + tN, Q2 = tN;
-    double r0 = Q0 + p.mc * p.lc * s1 * thd * thd + Mn * s2 * phid * phid;   // flat ground (beta = 0)
-    double r1 = Q1 - p.mc * G * p.lc * sin(th);
-    double r2 = Q2 + Mn * G * sin(phi);
+    // Ground inclined by betaP along the heading (rising ahead). State in slope coordinates: th (chassis, hanging)
+    // and phi (neck, upright) from the slope normal; world angles th + beta and phi - beta. beta = 0: flat ground.
+    double b = betaP;
+    double r0 = Q0 + p.mc * p.lc * s1 * thd * thd + Mn * s2 * phid * phid - (p.mw + p.mc + p.mHead) * G * sin(b);
+    double r1 = Q1 - p.mc * G * p.lc * sin(th + b);
+    double r2 = Q2 + Mn * G * sin(phi - b);
     double den = M00 - M01 * M01 / M11 - M02 * M02 / M22;
     double a0 = (r0 - M01 * r1 / M11 - M02 * r2 / M22) / den;
     double a1 = (r1 - M01 * a0) / M11, a2 = (r2 - M02 * a0) / M22;
@@ -198,6 +201,16 @@ void DOSim::advance(double dt) {
     while(n-- > 0) {
         ctrlAcc_ += h;
         if(ctrlAcc_ >= ctrlDt - 1e-9) { ctrlAcc_ -= ctrlDt; controlTick(ctrlDt); if(seq_ % 2 == 1) logSample(); }
+        // Obstacle course: slope at the wheel contact along the heading. D-O has no roll plane in this model, so the
+        // sideways component is ignored. When the slope changes, shift the slope-frame state so chassis and neck
+        // keep their world attitude (the wheel tips about its contact point).
+        if(terrain) {
+            double gx, gz;
+            terrain->gradientAt(wX, wZ, gx, gz);
+            double nb = atan(gx) * cos(psi) + atan(gz) * sin(psi);
+            if(betaReady_) { double d = nb - betaP; if(d != 0) { q[0] += p.r * d; q[1] -= d; q[2] += d; } }
+            betaP = nb; betaReady_ = true;
+        } else if(betaP != 0) { double d = -betaP; q[0] += p.r * d; q[1] -= d; q[2] += d; betaP = 0; }
         double s[7] = {q[0], q[1], q[2], qd[0], qd[1], qd[2], psiDot}, k1[7], k2[7], k3[7], k4[7], tmp[7];
         deriv(s, k1);
         for(int i = 0; i < 7; i++) tmp[i] = s[i] + h / 2 * k1[i];

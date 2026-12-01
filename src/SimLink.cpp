@@ -33,6 +33,13 @@ void SimLink::setPaused(bool p) { std::lock_guard<std::mutex> l(mutex_); paused_
 void SimLink::setTimeScale(double s) { std::lock_guard<std::mutex> l(mutex_); timeScale_ = s; }
 void SimLink::setDriveMode(int m) { std::lock_guard<std::mutex> l(mutex_); sim_.p.driveMode = (dosim::ModeSetting)m; }
 void SimLink::reset() { std::lock_guard<std::mutex> l(mutex_); resetReq_ = true; }
+void SimLink::setCourse(bool on) {
+    std::lock_guard<std::mutex> l(mutex_);
+    if(on && !course_) course_.reset(new dosim::Course());
+    if(!on) course_.reset();
+    sim_.terrain = course_.get();
+    resetReq_ = true;
+}
 int SimLink::driveModeSetting() { std::lock_guard<std::mutex> l(mutex_); return sim_.p.driveMode; }
 double SimLink::param(double dosim::Params::* f) { std::lock_guard<std::mutex> l(mutex_); return sim_.p.*f; }
 void SimLink::setParam(double dosim::Params::* f, double v) { std::lock_guard<std::mutex> l(mutex_); sim_.p.*f = v; sim_.applyParams(); }
@@ -56,6 +63,14 @@ void SimLink::updateSnapshot(bool full) {
     snap_.mode = s.mode; snap_.input = s.input; snap_.wheelRadius = s.p.r;
     snap_.paused = paused_; snap_.timeScale = timeScale_; snap_.driveMode = s.p.driveMode;
     snap_.paired = paired_;
+    snap_.course = course_ != nullptr;
+    if(course_) {
+        snap_.groundHeight = course_->heightAt(s.wX, s.wZ);
+        snap_.seesawAngle = course_->seesaw.a;
+        snap_.coneHit.resize(course_->cones.size());
+        for(size_t i = 0; i < course_->cones.size(); i++) snap_.coneHit[i] = course_->cones[i].hit;
+        snap_.conesHit = course_->conesHit();
+    } else { snap_.groundHeight = 0; snap_.coneHit.clear(); snap_.conesHit = 0; }
     if(full) {
         snap_.trail.assign(s.trail.begin(), s.trail.end());
         snap_.log.clear();
@@ -108,7 +123,7 @@ void SimLink::run() {
         {   // under the lock
             std::lock_guard<std::mutex> l(mutex_);
             paired_ = names;
-            if(resetReq_) { resetReq_ = false; sim_.reset(); acc = 0; }
+            if(resetReq_) { resetReq_ = false; sim_.reset(); if(course_) course_->reset(); acc = 0; }
             // Input: the remote while it sends (as the browser simulation: head angles unscaled, +-1 = +-180
             // degrees), else the keyboard
             dosim::Input in = local_;
@@ -124,7 +139,13 @@ void SimLink::run() {
             if(!paused_) {
                 acc += dt * timeScale_;
                 long n = (long)floor(acc / 0.001);
-                if(n > 0) { sim_.advance(n * 0.001); acc -= n * 0.001; }
+                if(n > 0) {
+                    sim_.advance(n * 0.001); acc -= n * 0.001;
+                    if(course_) {   // the seesaw tips under the droid's weight; cones it touches fall over
+                        course_->update(n * 0.001, sim_.wX, sim_.wZ, sim_.p.mw + sim_.p.mc + sim_.p.mHead);
+                        course_->checkCones(sim_.wX, sim_.wZ, 0.16);
+                    }
+                }
             }
             // telemetry to the remote(s), 10 Hz -- the same values the browser simulation sends
             if(now - lastTelemetry >= 0.1 && !names.empty()) {

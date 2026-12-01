@@ -60,6 +60,7 @@ struct AppOptions {
     int turns = 0;
     double seconds = 0, screenshotAfter = 3;
     float camOffset = 30;      // degrees from straight behind (follow camera)
+    bool course = false;
 };
 
 static void usage() {
@@ -72,6 +73,7 @@ static void usage() {
            "  --simple-model        the simple built-in D-O instead of the URDF model\n"
            "  --tab <tab>           open the panel on this tab: drive, droid (parameters) or physics\n"
            "  --cam-offset <deg>    camera angle from straight behind at the start (default 30; 90 = from the right)\n"
+           "  --course              start with the obstacle course\n"
            "  --data-dir <dir>      where pairing and mixes are kept (default: the app's settings folder)\n"
            "  --headless            no window: print the state once a second\n"
            "  --seconds <n>         stop after n seconds\n"
@@ -95,6 +97,7 @@ static bool parseArgs(int argc, char** argv, AppOptions& o) {
         else if(a == "--urdf") { if(!next(o.urdf)) return false; }
         else if(a == "--tab") { if(!next(o.tab)) return false; }
         else if(a == "--cam-offset") { if(!next(v)) return false; o.camOffset = atof(v.c_str()); }
+        else if(a == "--course") o.course = true;
         else if(a == "--data-dir") { if(!next(o.dataDir)) return false; }
         else if(a == "--headless") o.headless = true;
         else if(a == "--seconds") { if(!next(v)) return false; o.seconds = atof(v.c_str()); }
@@ -316,6 +319,63 @@ static void physicsPanel(SimLink& link) {
 
 static void drivePanel(SimLink& link, const SimSnapshot& s, const AppOptions& o, bool& camFollow);
 
+// ---- the obstacle course as scene triangles (world frame: x forward, y up, z right)
+static void addTri(std::vector<DroidView::SceneTri>& out, const double* a, const double* b, const double* c, float r, float g, float bl) {
+    DroidView::SceneTri t;
+    for(int k = 0; k < 3; k++) { t.v[k] = (float)a[k]; t.v[3 + k] = (float)b[k]; t.v[6 + k] = (float)c[k]; }
+    t.r = r; t.g = g; t.b = bl;
+    out.push_back(t);
+}
+// a box from its eight corners (corner i: bit 0 = +x, bit 1 = +y, bit 2 = +z)
+static void addBox(std::vector<DroidView::SceneTri>& out, const double c[8][3], float r, float g, float b) {
+    static const int f[6][4] = {{0, 2, 3, 1}, {4, 5, 7, 6}, {0, 1, 5, 4}, {2, 6, 7, 3}, {0, 4, 6, 2}, {1, 3, 7, 5}};
+    for(auto& q: f) { addTri(out, c[q[0]], c[q[1]], c[q[2]], r, g, b); addTri(out, c[q[0]], c[q[2]], c[q[3]], r, g, b); }
+}
+static void courseScene(const dosim::Course& course, double seesawAngle, const std::vector<bool>& hit, std::vector<DroidView::SceneTri>& out) {
+    static std::vector<DroidView::SceneTri> ramps;   // static: the surface profile doesn't change
+    if(ramps.empty()) {
+        for(const auto& r: course.ramps) {
+            double x0 = r.x0 - 0.3, len = 2 * r.L + r.P + 0.6, w = course.W / 2 + course.bevel;
+            int nx = (int)ceil(len / 0.05), nz = 8;
+            auto P = [&](int i, int k, double* p) { p[0] = x0 + len * i / nx; p[2] = -w + 2 * w * k / nz; p[1] = course.heightAt(p[0], p[2]) + 0.003; };
+            for(int i = 0; i < nx; i++)
+                for(int k = 0; k < nz; k++) {
+                    double a[3], b[3], c[3], d[3];
+                    P(i, k, a); P(i + 1, k, b); P(i + 1, k + 1, c); P(i, k + 1, d);
+                    if(a[1] + b[1] + c[1] + d[1] < 0.02) continue;   // flat ground: the grey plane shows
+                    addTri(ramps, a, b, c, 0.60f, 0.64f, 0.68f); addTri(ramps, a, c, d, 0.60f, 0.64f, 0.68f);
+                }
+        }
+    }
+    out = ramps;
+    // seesaw: plank on its pivot, base under it
+    const auto& sw = course.seesaw;
+    double ca = cos(seesawAngle), sa = sin(seesawAngle), plank[8][3], base[8][3];
+    for(int i = 0; i < 8; i++) {
+        double x = (i & 1) ? sw.L / 2 : -sw.L / 2, y = (i & 2) ? 0 : -0.04, z = (i & 4) ? course.W / 2 : -course.W / 2;
+        plank[i][0] = sw.xp + x * ca - y * sa; plank[i][1] = sw.hp + x * sa + y * ca; plank[i][2] = z;
+        base[i][0] = sw.xp + ((i & 1) ? 0.08 : -0.08); base[i][1] = (i & 2) ? sw.hp - 0.02 : 0; base[i][2] = z;
+    }
+    addBox(out, plank, 0.69f, 0.54f, 0.35f);
+    addBox(out, base, 0.33f, 0.38f, 0.42f);
+    // cones: orange, red and tipped over once hit
+    for(size_t i = 0; i < course.cones.size(); i++) {
+        const auto& c = course.cones[i];
+        bool h = i < hit.size() && hit[i];
+        double tilt = h ? 0.5 : 0, ct = cos(tilt), st = sin(tilt);
+        auto P = [&](double x, double y, double z, double* p) { p[0] = c.x + x * ct - y * st; p[1] = x * st + y * ct; p[2] = c.z + z; };
+        const int N = 16;
+        double tip[3];
+        P(0, c.h, 0, tip);
+        for(int k = 0; k < N; k++) {
+            double a0 = 2 * M_PI * k / N, a1 = 2 * M_PI * (k + 1) / N, p0[3], p1[3];
+            P(c.r * cos(a0), 0, c.r * sin(a0), p0);
+            P(c.r * cos(a1), 0, c.r * sin(a1), p1);
+            addTri(out, p0, p1, tip, h ? 0.84f : 0.91f, h ? 0.16f : 0.45f, h ? 0.16f : 0.16f);
+        }
+    }
+}
+
 static void panel(SimLink& link, const SimSnapshot& s, const AppOptions& o, bool& camFollow) {
     ImGuiIO& io = ImGui::GetIO();
     float w = 380;
@@ -367,6 +427,9 @@ static void drivePanel(SimLink& link, const SimSnapshot& s, const AppOptions& o,
     ImGui::SetNextItemWidth(170);
     if(ImGui::Combo("Speed", &sc, scaleNames, 4)) link.setTimeScale(scales[sc]);
     ImGui::Checkbox("Camera follows", &camFollow);
+    bool course = s.course;
+    if(ImGui::Checkbox("Obstacle course", &course)) link.setCourse(course);
+    if(ImGui::IsItemHovered()) ImGui::SetTooltip("Slalom, ramps at 5 / 10 / 12.5 / 15 %%, a seesaw -- straight ahead (resets the droid)");
 
     ImGui::SeparatorText("Droid");
     if(ImGui::BeginTable("readout", 2, ImGuiTableFlags_SizingStretchProp)) {
@@ -379,6 +442,7 @@ static void drivePanel(SimLink& link, const SimSnapshot& s, const AppOptions& o,
         row("Yaw rate", "%.0f deg/s", s.psiDot * dosim::R2D);
         row("Lateral accel.", "%.2f of %.1f m/s2", s.lateralAccel, s.lateralLimit);
         row("Inputs vel / turn", "%.2f / %.2f", s.input.vel, s.input.rot);
+        if(s.course) row("Cones hit", "%d of %zu", s.conesHit, s.coneHit.size());
         row("Time", "%.1f s", s.t);
         ImGui::EndTable();
     }
@@ -436,8 +500,11 @@ int main(int argc, char** argv) {
     simtelemetry::registerChannels(link);
     simparams::loadPhysics(link, "physics.txt");
     link.start(opt.sim);
+    if(opt.course) link.setCourse(true);
     ModelAnimator animator;
     if(droid.isURDF()) animator.setModel(&droid.urdf());
+    dosim::Course courseGeometry;                    // for drawing (the simulation thread has its own)
+    std::vector<DroidView::SceneTri> scene;
 
     DroidView::Camera cam;
     cam.elevation = 16; cam.distance = 1.3f;
@@ -511,7 +578,11 @@ int main(int argc, char** argv) {
             animator.update(dt, channels, base);
             std::map<std::string, float> joints = animator.joints();
             joints["base_x"] = joints["base_y"] = 0;   // the camera follows: the ground moves under the droid
-            DroidView::drawGround(bg, center, focal, cam, (float)-s.wheelRadius, animator.positionX(), -animator.positionY(), &s.trail);
+            // on the course, the world moves down under the droid as it climbs (the camera stays with the droid)
+            float lift = (float)s.groundHeight;
+            if(s.course) { courseScene(courseGeometry, s.seesawAngle, s.coneHit, scene); droid.setScene(&scene, (float)s.wX, lift + (float)s.wheelRadius, (float)s.wZ); }
+            else droid.setScene(nullptr, 0, 0, 0);
+            DroidView::drawGround(bg, center, focal, cam, (float)-s.wheelRadius - lift, animator.positionX(), -animator.positionY(), &s.trail);
             droid.drawURDF(bg, center, focal, cam, joints, (float)-s.wheelRadius);
         } else {
         DroidView::Pose pose;
@@ -521,7 +592,10 @@ int main(int argc, char** argv) {
         pose.wheelAngle = (float)(s.distL / s.wheelRadius);
         pose.wheelAngleR = (float)(s.distR / s.wheelRadius);
         pose.headPitch = (float)s.headPitch; pose.headHeading = (float)s.headHeading; pose.headRoll = (float)s.headRoll;
-        DroidView::drawGround(bg, center, focal, cam, (float)-s.wheelRadius, (float)s.wX, (float)s.wZ, &s.trail);
+        float lift = (float)s.groundHeight;
+        if(s.course) { courseScene(courseGeometry, s.seesawAngle, s.coneHit, scene); droid.setScene(&scene, (float)s.wX, lift + (float)s.wheelRadius, (float)s.wZ); }
+        else droid.setScene(nullptr, 0, 0, 0);
+        DroidView::drawGround(bg, center, focal, cam, (float)-s.wheelRadius - lift, (float)s.wX, (float)s.wZ, &s.trail);
         droid.draw(bg, center, focal, cam, pose);
         }
         if(s.paused) bg->AddText(ImVec2(24, 20), ui::ACCENT, "Paused (Space)");
