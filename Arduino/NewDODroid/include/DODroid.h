@@ -63,6 +63,11 @@ public:
 
   void setControlParameters();
 
+  // Extended telemetry (DODroidTelemetry.cpp): channels named as the D-O model's bindings (BBRemotes
+  // apps/models/DO/model.urdf) and the Simulator's, so the Transmitter animates the model from them.
+  void registerTelemetryChannels();
+  void updateOdometry();
+
   enum DriveMode {
     DRIVE_OFF      = 0,
     DRIVE_VEL      = 1,
@@ -131,6 +136,10 @@ protected:
   float annealP_, annealH_, annealR_, annealDelay_; // these are used to update remote{PRH}_ when button is released
 
   float lean_;
+
+  // Odometry for telemetry: position over ground from the start (m, x forward at start, y left), REP-103
+  float odomX_ = 0, odomY_ = 0;
+  unsigned long odomLastMS_ = 0;
 
   bb::IMUControlInput balanceInput_;
   DOVelControlOutput velOutput_;

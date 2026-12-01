@@ -11,7 +11,8 @@ static const uint8_t       DROID_ID   = 0;
 static const float         WHEEL_CIRCUMFERENCE = 722.566;              // Wheel circumference in mm for D-O, required to convert between speed over ground to encoder ticks
 static const float         WHEEL_TICKS_PER_TURN = 979.2 * (97.0/18.0); // 979.2 ticks per one turn of the drive gear, 18 teeth on the drive gear, 97 teeth on the main gear.
 static const float         WHEEL_DISTANCE = 95.0;                      // Distance between the drive wheels
-static const bool          HEAD_COUNTERWEIGHT = true;                  // set to false if you're running without a head counterweight
+static const bool          HEAD_COUNTERWEIGHT = true;
+static const float         NECK_GEAR = 1.69;                           // Neck servo degrees per degree of neck motion -- an assumption (as in the BBRemotes Simulator), only used for telemetry; measure!                  // set to false if you're running without a head counterweight
 
 // Parameters - all of these can be set from the commandline and stored in flash.
 struct DOParams {

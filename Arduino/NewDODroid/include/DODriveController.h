@@ -11,6 +11,7 @@ public:
 
   virtual void setGoalVelocity(float goalVel);
   virtual float goalVelocity() { return goalVel_; }
+  float currentVelocity() { return curVel_; }   // the goal velocity after the acceleration ramp
   virtual void setAcceleration(float accel);
   virtual void setGoalRotation(float goalRot);
   void setDeadband(float deadband);

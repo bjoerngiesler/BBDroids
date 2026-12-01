@@ -32,7 +32,10 @@ bool DOSound::begin() {
   bb::printf("Setting up sound... ");
   ser_->begin(9600);
   if(dfp_.begin(*ser_, debug_)) {
-    dfp_.setTimeout(1000);
+    // Queries (numSdTracks() in checkSDCard()) wait this long for an answer. A DFPlayer answers within a few
+    // tens of ms; without one (not connected, no power), 1000 ms here blocked the droid for 2 s every second
+    // -- the remote's packets piled up in the UART and pairing replies came too late.
+    dfp_.setTimeout(100);
     for(int i=0; i<DOSOUND_REPEATS; i++) {
       dfp_.volume(volume_);
       delayMicroseconds(DOSOUND_DELAY_US);

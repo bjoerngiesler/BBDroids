@@ -18,7 +18,7 @@ class DOSound {
 public:
   static DOSound sound;
 
-  DOSound(uint8_t volume=10, bool debug=true);
+  DOSound(uint8_t volume=10, bool debug=false);
   void setSerial(Uart *ser);
   bool begin();
   bool available() { return available_; }

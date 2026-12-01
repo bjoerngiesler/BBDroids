@@ -182,13 +182,16 @@ Result DODroid::initialize(Uart* remoteUart) {
   protocol_.init("DODroid", DEFAULT_RCHAN, DEFAULT_RPAN, remoteUart);
   protocol_.setBuilderId(BUILDER_ID);
   protocol_.setStationId(0);
-  protocol_.setStationDetail(0); // FIXME need to specify station detail here
+  protocol_.setDroidType(bb::rmt::DROID_TYPE_BALANCING_1AXIS); // goes out in discovery (station detail) and with the model query
+  protocol_.setModelName("DO");                       // the Transmitter loads DO/model.urdf
   //protocol_.init(remoteUart);
   receiver_ = protocol_.createReceiver();
   if(receiver_ == nullptr) {
     bb::printf("Could not create receiver\n");
     return RES_SUBSYS_HW_DEPENDENCY_MISSING;
   }
+
+  registerTelemetryChannels();
 
   uint8_t turnInput = receiver_->addInput("turn", remTurn_);
   uint8_t velInput = receiver_->addInput("vel", remVel_);
@@ -380,8 +383,10 @@ Result DODroid::step() {
     stepPowerProtect();
   }
 
-  // Check if SD card was changed
-  if(WRAPPEDDIFF(millis(), lastSDCardCheck, ULONG_MAX) > 1000 && driveMode_ == DRIVE_OFF) {
+  // Check if SD card was changed: every second while there is one (to notice its removal), every 10 s without
+  // (each check blocks for up to ~200 ms if the DFPlayer doesn't answer).
+  unsigned long sdCheckInterval = DOSound::sound.sdCardInserted() ? 1000 : 10000;
+  if(WRAPPEDDIFF(millis(), lastSDCardCheck, ULONG_MAX) > sdCheckInterval && driveMode_ == DRIVE_OFF) {
     Runloop::runloop.excuseOverrun();
     DOSound::sound.checkSDCard();
     lastSDCardCheck = millis();
@@ -391,6 +396,7 @@ Result DODroid::step() {
   leftEncoder_.update();  
   rightEncoder_.update();  
   imu_.update();
+  updateOdometry();
 
   // We only run head and drive control at 50Hz
   if((seqnum % 2) == 0) {
@@ -416,7 +422,6 @@ Result DODroid::step() {
 bb::Result DODroid::stepPowerProtect() {
   DOBattStatus::batt.updateVoltage();
   DOBattStatus::batt.updateCurrent();
-  //bb::printf("Current: %f\n", DOBattStatus::batt.current());
 
 
   // CRITICAL: Switch everything off (except the neck servo, so that we don't drop the head) and go into endless loop if power 
@@ -564,7 +569,6 @@ bb::Result DODroid::stepIfNotStarted() {
   if((Runloop::runloop.getSequenceNumber() % 100) == 0 && DOBattStatus::batt.available()) {
     DOBattStatus::batt.updateVoltage();
     DOBattStatus::batt.updateCurrent();
-    bb::printf("Current: %f\n", DOBattStatus::batt.current());
   }
 
   statusPixels_.show();
