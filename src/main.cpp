@@ -59,6 +59,7 @@ struct AppOptions {
     bool zUp = false, simpleModel = false, headless = false;
     int turns = 0;
     double seconds = 0, screenshotAfter = 3;
+    float camOffset = 30;      // degrees from straight behind (follow camera)
 };
 
 static void usage() {
@@ -70,6 +71,7 @@ static void usage() {
            "  --urdf <file>         this URDF model (default: the model \"DO\" from the model folders, see apps/models)\n"
            "  --simple-model        the simple built-in D-O instead of the URDF model\n"
            "  --tab <tab>           open the panel on this tab: drive, droid (parameters) or physics\n"
+           "  --cam-offset <deg>    camera angle from straight behind at the start (default 30; 90 = from the right)\n"
            "  --data-dir <dir>      where pairing and mixes are kept (default: the app's settings folder)\n"
            "  --headless            no window: print the state once a second\n"
            "  --seconds <n>         stop after n seconds\n"
@@ -92,6 +94,7 @@ static bool parseArgs(int argc, char** argv, AppOptions& o) {
         else if(a == "--simple-model") o.simpleModel = true;
         else if(a == "--urdf") { if(!next(o.urdf)) return false; }
         else if(a == "--tab") { if(!next(o.tab)) return false; }
+        else if(a == "--cam-offset") { if(!next(v)) return false; o.camOffset = atof(v.c_str()); }
         else if(a == "--data-dir") { if(!next(o.dataDir)) return false; }
         else if(a == "--headless") o.headless = true;
         else if(a == "--seconds") { if(!next(v)) return false; o.seconds = atof(v.c_str()); }
@@ -438,7 +441,7 @@ int main(int argc, char** argv) {
 
     DroidView::Camera cam;
     cam.elevation = 16; cam.distance = 1.3f;
-    float camOffset = 30;          // degrees from straight behind (follow mode)
+    float camOffset = opt.camOffset;   // degrees from straight behind (follow mode)
     bool camFollow = true;
     dosim::Input local;
     unsigned long appStart = millis(), lastFrame = millis();
