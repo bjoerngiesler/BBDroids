@@ -60,7 +60,7 @@
   function defaultParams() {
     return {
       // Geometry and masses, derived from the CAD (JamesB D-OEvo V3) where noted
-      r: 0.126,          // m   wheel radius (CAD: TPU rim 252.6 mm; firmware WHEEL_CIRCUMFERENCE assumes 0.115)
+      r: 0.1155,         // m   wheel radius (the builder's CAD tyre, confirmed 2026-12-02; older CAD TPU rim 252.6 mm)
       b: 0.100,          // m   track width (CAD: wheel halves 100 mm apart; firmware WHEEL_DISTANCE 95)
       mw: 0.45,          // kg  both wheel halves incl. tyres (CAD volumes, printed 0.8 g/cm3)
       wheelK: 0.75,      //     wheel inertia = wheelK * mw * r^2 (ring-like)
