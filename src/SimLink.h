@@ -35,7 +35,7 @@ struct SimSnapshot {
     double goalVel = 0, curVel = 0, pwmL = 0, pwmR = 0, lateralAccel = 0, lateralLimit = 0;
     int mode = dosim::VEL;
     dosim::Input input;              // what drives the simulation now (remote or keyboard)
-    double wheelRadius = 0.126;
+    double wheelRadius = 0.1155;
     std::vector<std::pair<float, float>> trail;
     std::vector<dosim::Sample> log;  // the last 10 s
     bool paused = false;
