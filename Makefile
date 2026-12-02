@@ -1,16 +1,16 @@
 # BBRemotes Simulator -- a simulated D-O (macOS and Linux; SDL3 required: brew install sdl3 / dnf install SDL3-devel).
-# Shares Dear ImGui and the 3D view (DroidView) with the Transmitter app, and the transport options with the
+# Shares Dear ImGui and the 3D view (DroidView) with Monaco Deck, and the transport options with the
 # Monaco host tools.
 #   make            build bbr_simulator
 #   make STATIC=1   release build for Linux: SDL3 and the C++ runtime linked in
-#   make check      the C++ port against the browser simulation's core (test/expected.csv), and the Transmitter
+#   make check      the C++ port against the browser simulation's core (test/expected.csv), and Monaco Deck
 #                   (headless) pairing with and driving the simulator (headless) over loopback
 #   make reference  regenerate test/expected.csv from reference/dosim.js (needs jsc on macOS, or node)
 #   make clean
 APP      := bbr_simulator
 LIB      := ../../src
 HOST     := ../../host
-TX       := ../Transmitter
+TX       := ../MonacoDeck
 IMGUI    := $(TX)/third_party/imgui
 TOOLS    := ../../examples/MonacoHostTools
 BUILD    := build
@@ -77,11 +77,11 @@ $(BUILD)/dosim_check: test/dosim_check.cpp src/DOSim.cpp src/DOSim.h src/Course.
 check: $(APP) $(BUILD)/dosim_check
 	@./$(BUILD)/dosim_check test/expected.csv
 	@./$(BUILD)/dosim_check --course test/expected_course.csv
-	@$(MAKE) -s -C $(TX) bbr_transmitter
+	@$(MAKE) -s -C $(TX) monaco_deck
 	@mkdir -p $(BUILD)/check && rm -f $(BUILD)/check/pairing_*; \
 	./$(APP) --headless --loopback --data-dir $(BUILD)/check --name SimCheck --seconds 9 > $(BUILD)/sim.log 2>&1 & simpid=$$!; \
-	sleep 1; BBR_UDP_IF=127.0.0.1 $(TX)/bbr_transmitter --headless --loopback --pair SimCheck --seconds 6 > $(BUILD)/tx.log 2>&1; tx=$$?; \
-	wait $$simpid; sim=$$?; grep -hE "Paired|SIM done|Transmitter ready" $(BUILD)/tx.log $(BUILD)/sim.log | head -8; \
+	sleep 1; BBR_UDP_IF=127.0.0.1 $(TX)/monaco_deck --headless --loopback --pair SimCheck --seconds 6 > $(BUILD)/tx.log 2>&1; tx=$$?; \
+	wait $$simpid; sim=$$?; grep -hE "Paired|SIM done|Monaco Deck ready" $(BUILD)/tx.log $(BUILD)/sim.log | head -8; \
 	if [ $$tx -eq 0 ] && [ $$sim -eq 0 ] && grep -q "remote drove" $(BUILD)/sim.log; then echo "simulator check PASSED"; \
 	else echo "simulator check FAILED (transmitter $$tx, simulator $$sim)"; tail -5 $(BUILD)/sim.log; exit 1; fi
 

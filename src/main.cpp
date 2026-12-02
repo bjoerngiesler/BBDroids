@@ -1,7 +1,7 @@
 /*
   BBRemotes Simulator -- a simulated D-O that remotes pair with like with the real droid: a Monaco receiver with
   D-O's inputs and default mixes, driving a port of the browser simulation's physics and firmware replica
-  (DOSim), drawn with the Transmitter's 3D view. No SimBridge and no browser in between; the simulation runs on
+  (DOSim), drawn with Monaco Deck's 3D view. No SimBridge and no browser in between; the simulation runs on
   its own thread in real time, independent of the drawing.
 
     bbr_simulator [transport options] [--name <name>] [--model <file> [--z-up] [--turns <n>]] [--simple-model]
@@ -64,7 +64,7 @@ struct AppOptions {
 };
 
 static void usage() {
-    ::printf("bbr_simulator -- a simulated D-O for remotes and the Transmitter app\n\n"
+    ::printf("bbr_simulator -- a simulated D-O for remotes and Monaco Deck\n\n"
            "Usage: bbr_simulator [options]\n\n"
            "  --name <name>         what remotes see when they search (default: DOSim)\n"
            "  --model <file>        an OBJ or STL model instead of the built-in one (unarticulated)\n"
@@ -239,7 +239,7 @@ static void parameterSlider(const char* id, const char* label, float v, float lo
 
 // The droid's firmware parameters (registry): the same values a configurator sees and changes over Monaco
 static void droidParametersPanel() {
-    ImGui::TextColored(ImColor(ui::MUTED), "As on the droid: the Transmitter's Parameters tab\nshows and changes these too.");
+    ImGui::TextColored(ImColor(ui::MUTED), "As on the droid: Monaco Deck's Parameters tab\nshows and changes these too.");
     if(ImGui::Button("Save")) simparams::saveDroidParameters();
     if(ImGui::IsItemHovered()) ImGui::SetTooltip("Keep these values for the next start (as \"Save on droid\")");
     ImGui::SameLine();
@@ -399,7 +399,7 @@ static void drivePanel(SimLink& link, const SimSnapshot& s, const AppOptions& o,
     else if(!s.ready) ImGui::TextColored(ImColor(ui::MUTED), "Starting...");
     else {
         ImGui::Text("\"%s\" on %s", o.sim.name.c_str(), s.transport.c_str());
-        if(s.paired.empty()) ImGui::TextColored(ImColor(ui::MUTED), "Not paired: search for \"%s\" from a remote\nor the Transmitter app, and pair.", o.sim.name.c_str());
+        if(s.paired.empty()) ImGui::TextColored(ImColor(ui::MUTED), "Not paired: search for \"%s\" from a remote\nor Monaco Deck, and pair.", o.sim.name.c_str());
         else {
             std::string names;
             for(auto& n: s.paired) names += (names.empty() ? "" : ", ") + n;

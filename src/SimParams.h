@@ -1,7 +1,7 @@
 // Parameters of the simulated droid, in two kinds:
 //
 //  - Droid parameters: those of the D-O firmware (NewDODroid's DOParams), in the parameter registry, so a
-//    configurator (the Transmitter's Parameters tab, a remote) sees and changes them over Monaco as on the real
+//    configurator (Monaco Deck's Parameters tab, a remote) sees and changes them over Monaco as on the real
 //    droid, and "save" keeps them. Names as in the firmware; the few longer than the registry's 17 characters
 //    are shortened (noted in their help text). Those the simulation doesn't model (servo offsets, aerials, ...)
 //    are there too, so the list matches the droid, marked "(not simulated)".
