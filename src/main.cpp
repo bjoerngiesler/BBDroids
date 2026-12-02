@@ -67,10 +67,10 @@ static void usage() {
     ::printf("bbr_simulator -- a simulated D-O for remotes and Monaco Deck\n\n"
            "Usage: bbr_simulator [options]\n\n"
            "  --name <name>         what remotes see when they search (default: DOSim)\n"
-           "  --model <file>        an OBJ or STL model instead of the built-in one (unarticulated)\n"
+           "  --model <file>        an OBJ or STL model instead of the URDF model (unarticulated)\n"
            "    --z-up, --turns <n> its up axis is z / turn it by n quarter turns\n"
            "  --urdf <file>         this URDF model (default: the model \"DO\" from the model folders, see apps/models)\n"
-           "  --simple-model        the simple built-in D-O instead of the URDF model\n"
+           "  --simple-model        the simple D-O of primitives instead of the URDF model\n"
            "  --tab <tab>           open the panel on this tab: drive, droid (parameters) or physics\n"
            "  --cam-offset <deg>    camera angle from straight behind at the start (default 30; 90 = from the right)\n"
            "  --course              start with the obstacle course\n"
@@ -489,11 +489,11 @@ int main(int argc, char** argv) {
     if(!droid.loaded() && !opt.simpleModel) {
         std::string path = !opt.urdf.empty() ? opt.urdf : findDroidModel(opt.sim.modelName, "models");
         std::string err;
-        if(!path.empty() && !droid.loadURDF(path, err)) modelStatus = err;
+        if(!path.empty() && !droid.loadURDF(path, err, droidModelColors(path, "models"))) modelStatus = err;
         if(droid.isURDF()) printf("Model: %s\n", path.c_str());
     }
-    if(!droid.loaded() && (opt.simpleModel || !DroidView::haveBuiltinDO() || !droid.loadDO())) droid.loadSimpleDO();
-    if(!modelStatus.empty()) fprintf(stderr, "%s -- showing the built-in model\n", modelStatus.c_str());
+    if(!droid.loaded()) droid.loadSimpleDO();
+    if(!modelStatus.empty()) fprintf(stderr, "%s -- showing the simple D-O\n", modelStatus.c_str());
 
     SimLink link;
     simparams::registerDroidParameters(link);
