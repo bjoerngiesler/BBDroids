@@ -1,54 +1,76 @@
 #include "Mouse.h"
 #include "Config.h"
-#include <LibBBRemotes.h>
 
 Mouse Mouse::mouse;
 
+// Hobby servos on the ESP32's LEDC (Arduino core 3): 50 Hz, 544..2400 us for 0..180 degrees.
+static const uint32_t SERVO_HZ = 50, SERVO_BITS = 14, SERVO_MIN_US = 544, SERVO_MAX_US = 2400;
+static void attachServo(uint8_t pin) { ledcAttach(pin, SERVO_HZ, SERVO_BITS); }
+static void writeServo(uint8_t pin, float degrees) {
+    float us = SERVO_MIN_US + degrees / 180.0f * (SERVO_MAX_US - SERVO_MIN_US);
+    ledcWrite(pin, uint32_t(us * (1 << SERVO_BITS) / (1000000 / SERVO_HZ)));
+}
+
+// Servo directions: flip if the mouse drives backwards or steers the wrong way.
+static const float SPEED_DIRECTION = -1;  // forward is below 90 degrees
+static const float STEER_DIRECTION = 1;   // left is above 90 degrees
+
 Result Mouse::initialize() {
     bb::printf("Initializing Mouse\n");
-    //pinMode(LED_BUILTIN, OUTPUT);
-    //digitalWrite(LED_BUILTIN, LOW);
     name_ = "mouse";
     description_ = "Mouse droid";
     Serial1.begin(9600, SERIAL_8N1, RX_PIN, TX_PIN);
-    playing_ = false;
-    soundOK_ = false;
+
+    // Servos to neutral right away
+    attachServo(STEER_SERVO_PIN); attachServo(DRIVE_SERVO_PIN);
+    writeServo(STEER_SERVO_PIN, 90); writeServo(DRIVE_SERVO_PIN, 90);
+
+    // --- BBRemotes ------------------------------------------------------------------------------------------
+    // 1. The protocol (here ESP-NOW) and a receiver. The name is what remotes show when pairing.
     protocol_.init("MouseDroid");
+    // protocol_.setBuilderId(42);   // your builder ID: other builders' remotes don't list this droid
     receiver_ = protocol_.createReceiver();
     if(receiver_ == nullptr) {
         bb::printf("Could not create receiver\n");
         return RES_SUBSYS_HW_DEPENDENCY_MISSING;
     }
 
-    uint8_t domeInput = receiver_->addInput("dome", remDome_);
-    uint8_t turnInput = receiver_->addInput("turn", remTurn_);
-    uint8_t velInput = receiver_->addInput("vel", remVel_);
-    uint8_t sndInput1 = receiver_->addInput("sound1", [this](float val){playSoundCB(val, 0);});
-    uint8_t sndInput2 = receiver_->addInput("sound2", [this](float val){playSoundCB(val, 1);});
-    uint8_t sndInput3 = receiver_->addInput("sound3", [this](float val){playSoundCB(val, 2);});
-    uint8_t sndInput4 = receiver_->addInput("sound4", [this](float val){playSoundCB(val, 3);});
+    // 2. The droid's inputs, each with its default mix: which remote axis drives it, and how. The standard names
+    //    (INPUT_NAME_SPEED, ...) tell the library these are drive inputs: they only follow the stick once it has
+    //    been centered after boot or a lost link, so the droid never drives off with a deflected stick. (Other
+    //    inputs can ask for that too: receiver_->setRequiresNeutralToArm(input, true).) A remote can change the
+    //    mixes; they are stored on the droid.
+    receiver_->addInput(INPUT_NAME_SPEED, speed_, AXIS_JOY_V);
+    receiver_->addInput(INPUT_NAME_TURN_RATE, turnRate_, {AXIS_JOY_H, INTERP_LIN_CENTERED_INV}); // stick right = turn right
+    for(uint8_t i=0; i<4; i++) {
+        receiver_->addInput("Sound" + std::to_string(i+1), [this, i](float val) { playSoundCB(val, i); },
+                            {AxisID(AXIS_BTN1 + i), INTERP_LIN_POSITIVE});
+    }
 
-    receiver_->setMix(turnInput, AxisMix(0, INTERP_LIN_CENTERED_INV));
-    receiver_->setMix(velInput, AxisMix(1, INTERP_LIN_CENTERED_INV));
-    receiver_->setMix(domeInput, AxisMix(0+SECONDARY_ADD, INTERP_LIN_CENTERED));
-    receiver_->setMix(sndInput1, AxisMix(11, INTERP_LIN_POSITIVE));
-    receiver_->setMix(sndInput2, AxisMix(12, INTERP_LIN_POSITIVE));
-    receiver_->setMix(sndInput3, AxisMix(13, INTERP_LIN_POSITIVE));
-    receiver_->setMix(sndInput4, AxisMix(14, INTERP_LIN_POSITIVE));
-    // Pairing and mixes (also those changed from a remote) survive restarts, in the ESP32's NVS; BBRemotes saves
-    // them by itself whenever they change.
+    // 3. Keep pairing and mixes across restarts, in the ESP32's NVS. The protocol saves them by itself whenever
+    //    they change. Restore after adding the inputs, so stored mixes replace the defaults.
     useNVSStorage(protocol_);
     protocol_.restore();
 
-    receiver_->setDataFinishedCallback([this](const NodeAddr& addr, uint8_t seqnum) { dataFinishedCB(addr, seqnum); });
-    protocol_.setCommTimeoutWatchdog(0.5, [this](Protocol* p, float s) { commTimeoutCB(p, s);});
+    // 4. What happens when the link is lost. Required: a receiver without it refuses to operate. The library has
+    //    already set the inputs to 0 when this is called, so steering and drive go to neutral in step().
+    protocol_.setCommTimeoutWatchdog(0.25, [](Protocol*, float s) { bb::printf("No remote for %.2f s: stopping\n", s); });
+    // E-stop (both top buttons + Confirm on a Monaco remote): inputs to 0, latched until reset ("estop" below)
+    receiver_->setEstopCallback([]() { bb::printf("E-STOP\n"); });
+
+    // 5. Parameters a remote can read and change, stored in NVS when the remote saves them
+    useNVSStorage(bb::rmt::ParameterRegistry::global());
+    bb::rmt::ParameterGroup& drive = bb::rmt::ParameterRegistry::global().group("Drive");
+    drive.add("maxSpeed", maxSpeed_).range(0, 90).step(1).help("Drive servo deflection at full speed, degrees");
+    drive.add("maxSteer", maxSteer_).range(0, 90).step(1).help("Steering servo deflection at full turn, degrees");
+    bb::rmt::ParameterRegistry::global().load();
+    // ---------------------------------------------------------------------------------------------------------
 
     return Subsystem::initialize();
 }
 
 Result Mouse::start(ConsoleStream *stream) {
-    bb::printf("Starting Mouse... ");
-    bb::printf("sound... ");
+    bb::printf("Starting Mouse... sound... ");
     if(dfp.begin(Serial1) == false) {
         bb::printf("failure.\n");
         soundOK_ = false;
@@ -60,7 +82,6 @@ Result Mouse::start(ConsoleStream *stream) {
         bb::printf("success.\n");
         soundOK_ = true;
     }
-    //digitalWrite(LED_BUILTIN, HIGH);
     return Subsystem::start(stream);
 }
 
@@ -69,33 +90,20 @@ Result Mouse::stop(ConsoleStream *stream) {
 }
 
 Result Mouse::step() {
+    // Receives packets and updates the inputs (or sets them to 0 on timeout)
     protocol_.step();
 
-    // For Mouse
-    //bb::printf("Turn: %.2f Vel: %.2f\n", remTurn_*90.0+90.0, remVel_*90.0+90.0);
-    //pwm.writeServo(STEER_SERVO_PIN, remTurn_*90.0+90.0);
-    //pwm.writeServo(DRIVE_SERVO_PIN, remVel_*90.0+90.0);
+    float steer = constrain(90 + STEER_DIRECTION * turnRate_ * maxSteer_, 0, 180);
+    float drive = constrain(90 + SPEED_DIRECTION * speed_ * maxSpeed_, 0, 180);
+    writeServo(STEER_SERVO_PIN, steer);
+    writeServo(DRIVE_SERVO_PIN, drive);
 
-    // For R2
-
-    float MAXSPEED = 50;
-    float MAXTURN = 40;
-    float MIN = 30, MAX = 150;
-    float servoL, servoR, servoDome;
-    servoL = 90 + remVel_*MAXSPEED + remTurn_*MAXTURN;
-    servoR = 90 + remVel_*MAXSPEED - remTurn_*MAXTURN;
-    servoDome = 90 + remDome_*80;
-    
-    if(servoL < MIN) servoL = MIN; else if(servoL > MAX) servoL = MAX;
-    if(servoR < MIN) servoR = MIN; else if(servoR > MAX) servoR = MAX;
-    if(servoDome < 0) servoDome = 0; else if(servoDome > 180) servoDome = 180;
-    bb::printf("Turn: %.2f Vel: %.2f MotL: %.1f MotR: %.1f MotDome: %.1f\n", remTurn_*90.0+90.0, remVel_*90.0+90.0, servoL, servoR, servoDome);
-    pwm.writeServo(MOTL_SERVO_PIN, uint8_t(servoL));
-    pwm.writeServo(MOTR_SERVO_PIN, uint8_t(servoR));
-    pwm.writeServo(DOME_SERVO_PIN, uint8_t(servoDome));
+    if(fabsf(steer - lastSteer_) >= 1 || fabsf(drive - lastDrive_) >= 1) {
+        bb::printf("Speed: %.2f Turn: %.2f -> steer: %.0f drive: %.0f\n", speed_, turnRate_, steer, drive);
+        lastSteer_ = steer; lastDrive_ = drive;
+    }
 
     sendTelemetry();
-
     return RES_OK;
 }
 
@@ -107,54 +115,41 @@ Result Mouse::handleConsoleCommand(const std::vector<String>& words, ConsoleStre
         dfp.play(words[1].toInt());
         return RES_OK;
     }
+    if(words[0] == "estop") { // reset a latched E-stop; the sticks must be centered before the droid drives again
+        receiver_->resetEstop();
+        return RES_OK;
+    }
 
     return Subsystem::handleConsoleCommand(words, stream);
 }
 
 void Mouse::playSoundCB(float val, uint8_t snd) {
-    if(snd >= 4) {
-        bb::printf("Unknown sound index %d\n", snd);
-        return;
-    }
-    if(val > 0.5 && pressed[snd] == false) {
-        pressed[snd] = true;
+    if(snd >= 4) return;
+    if(val > 0.5 && pressed_[snd] == false) {
+        pressed_[snd] = true;
         bb::printf("Playing sound %d\n", snd);
-        dfp.play(snd);
-    } else if(val < 0.5 && pressed[snd] == true) {
-        pressed[snd] = false;
+        if(soundOK_) dfp.play(snd);
+    } else if(val < 0.5 && pressed_[snd] == true) {
+        pressed_[snd] = false;
     }
 }
 
-void Mouse::commTimeoutCB(Protocol* p, float s) {
-    remTurn_ = remVel_ = remDome_ = 0;
-    //digitalWrite(LED_BUILTIN, HIGH);
-}
-
-void Mouse::dataFinishedCB(const NodeAddr& addr, uint8_t seqnum) {
-    //digitalWrite(LED_BUILTIN, LOW);
-}
-
+// Status for the remotes' display, ten times a second
 Result Mouse::sendTelemetry() {
     static unsigned long lastTelemetryMS = 0;
-
-    if(WRAPPEDDIFF(millis(), lastTelemetryMS, ULONG_MAX) <= 100) {
-        return RES_OK;
-    }
-
+    if(WRAPPEDDIFF(millis(), lastTelemetryMS, ULONG_MAX) <= 100) return RES_OK;
     lastTelemetryMS = millis();
 
     Telemetry telem;
-    
     telem.overallStatus = (operationStatus_ == RES_OK) ? Telemetry::STATUS_OK : Telemetry::STATUS_ERROR;
     telem.batteryStatus = Telemetry::STATUS_NA;
-    telem.driveStatus = Telemetry::STATUS_OK; // not that we could tell... here's to hopin'
+    telem.driveStatus = Telemetry::STATUS_OK; // not that we could tell
     telem.servoStatus = Telemetry::STATUS_OK;
-    telem.driveMode = Telemetry::DRIVE_VEL; // don't have any other
+    telem.driveMode = Telemetry::DRIVE_VEL;
     telem.imuPitch = telem.imuRoll = telem.imuHeading = 0;
+    telem.speed = 2.7 * speed_; // m/s; we have no odometry, so the roughest estimate: about 10 km/h at full stick
+    // (The E-stop state goes out by itself.)
 
-    // we don't know our speed, so here's the roughest estimate that we can give. Max speed is about 10kph.
-    telem.speed =  2.7*remVel_;
-    
     if(protocol_.sendTelemetry(telem) == true) return RES_OK;
     return RES_SUBSYS_COMM_ERROR;
 }
