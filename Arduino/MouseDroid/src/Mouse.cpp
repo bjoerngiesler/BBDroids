@@ -28,6 +28,7 @@ Result Mouse::initialize() {
     // --- BBRemotes ------------------------------------------------------------------------------------------
     // 1. The protocol (here ESP-NOW) and a receiver. The name is what remotes show when pairing.
     protocol_.init("MouseDroid");
+    protocol_.setFirmwareVersion("1.0");  // your firmware's version: remotes and Monaco Deck show it
     // protocol_.setBuilderId(42);   // your builder ID: other builders' remotes don't list this droid
     receiver_ = protocol_.createReceiver();
     if(receiver_ == nullptr) {
