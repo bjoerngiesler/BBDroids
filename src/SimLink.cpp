@@ -91,6 +91,8 @@ void SimLink::run() {
     protocol->setModelName(options_.modelName);
     Receiver* rx = protocol->createReceiver();
     simbridge::setupInputs(rx);
+    // Required for every receiver. The simulation itself falls back to the keyboard when packets stop (`live`).
+    protocol->setCommTimeoutWatchdog(0.25, [](Protocol*, float s) { ::printf("Comm timeout (%.2f s without data)\n", s); });
     if(!options_.stateFile.empty()) useFileStorage(*protocol, options_.stateFile);
     protocol->restore();
 
