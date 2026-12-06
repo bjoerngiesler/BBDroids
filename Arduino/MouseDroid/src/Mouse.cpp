@@ -41,7 +41,7 @@ Result Mouse::initialize() {
     //    been centered after boot or a lost link, so the droid never drives off with a deflected stick. (Other
     //    inputs can ask for that too: receiver_->setRequiresNeutralToArm(input, true).) A remote can change the
     //    mixes; they are stored on the droid.
-    receiver_->addInput(INPUT_NAME_SPEED, speed_, AXIS_JOY_V);
+    receiver_->addInput(INPUT_NAME_SPEED, speed_, {AXIS_JOY_V, INTERP_LIN_CENTERED_INV}); // stick forward = drive forward
     receiver_->addInput(INPUT_NAME_TURN_RATE, turnRate_, {AXIS_JOY_H, INTERP_LIN_CENTERED_INV}); // stick right = turn right
     for(uint8_t i=0; i<4; i++) {
         receiver_->addInput("Sound" + std::to_string(i+1), [this, i](float val) { playSoundCB(val, i); },
