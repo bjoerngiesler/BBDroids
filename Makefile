@@ -128,8 +128,8 @@ check: all $(BUILD)/dosim_check $(BUILD)/bb8sim_check
 	@$(MAKE) -s -C $(TX) monaco_deck
 	@for droid in do bb8; do \
 	  mkdir -p $(BUILD)/check && rm -f $(BUILD)/check/pairing_*; \
-	  ./$(APP) --droid $$droid --headless --loopback --data-dir $(BUILD)/check --name SimCheck --seconds 9 > $(BUILD)/sim.log 2>&1 & simpid=$$!; \
-	  sleep 1; BBR_UDP_IF=127.0.0.1 $(TX)/monaco_deck --headless --loopback --pair SimCheck --seconds 6 > $(BUILD)/tx.log 2>&1; tx=$$?; \
+	  ./$(APP) --droid $$droid --headless --loopback --data-dir $(BUILD)/check --name SimCheck --password check-password --seconds 9 > $(BUILD)/sim.log 2>&1 & simpid=$$!; \
+	  sleep 1; BBR_UDP_IF=127.0.0.1 $(TX)/monaco_deck --headless --loopback --password check-password --pair SimCheck --seconds 6 > $(BUILD)/tx.log 2>&1; tx=$$?; \
 	  wait $$simpid; sim=$$?; grep -hE "Droid:|Paired|SIM done" $(BUILD)/sim.log $(BUILD)/tx.log | sed 's|(/.*/droids/|(droids/|' | head -4; \
 	  if [ $$tx -eq 0 ] && [ $$sim -eq 0 ] && grep -q "remote drove" $(BUILD)/sim.log; then echo "simulator check ($$droid) PASSED"; \
 	  else echo "simulator check ($$droid) FAILED (transmitter $$tx, simulator $$sim)"; tail -5 $(BUILD)/sim.log; exit 1; fi; \

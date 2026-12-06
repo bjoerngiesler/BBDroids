@@ -7,6 +7,7 @@
 #include "SimPlugin.h"
 #include "Course.h"
 #include "Transport.h"
+#include "BBRCrypto.h"
 
 #include <atomic>
 #include <deque>
@@ -20,6 +21,7 @@ struct SimOptions {
     TransportOptions transport;
     std::string name;                // what remotes see when they search (BLE: 8 characters at most)
     std::string stateFile;           // pairing and mixes are kept here (empty: not kept)
+    bb::rmt::PairingKey pairingKey;  // from the droid's password (invalid: none -- nothing can pair)
 };
 
 //! What the window shows, copied from the simulation thread
@@ -30,6 +32,8 @@ struct SimSnapshot {
     std::vector<std::string> paired;
     bool remoteLive = false;         // control packets within the last 0.5 s: the remote drives
     float packetRate = 0;            // control packets per second
+    bool hasKey = false;             // a password is set
+    uint32_t keyID = 0;              // its fingerprint (what remotes see in the challenge)
     // simulation
     BBSimState state{};
     bool driveOn = true;
@@ -66,6 +70,9 @@ public:
     //! Obstacle course on/off (resets the droid to the start)
     void setCourse(bool on);
 
+    //! A new password's key: pairings from now on need it; existing pairings keep their link keys
+    void setPairingKey(const bb::rmt::PairingKey& key);
+
     //! The plugin's parameters by index (thread-safe; a change takes effect at once)
     double param(int i);
     void setParam(int i, double v);
@@ -97,4 +104,6 @@ private:
     double trailAcc_ = 0, plotAcc_ = 0;
     SimSnapshot snap_;
     std::vector<std::string> paired_;
+    bb::rmt::PairingKey key_;
+    bool keyChanged_ = false;
 };

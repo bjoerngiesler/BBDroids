@@ -35,6 +35,7 @@ void SimLink::setLocalInputs(const std::vector<double>& in) { std::lock_guard<st
 void SimLink::setDriveOn(bool on) { std::lock_guard<std::mutex> l(mutex_); driveOn_ = on; sim_.setDriveOn(on); }
 void SimLink::setPaused(bool p) { std::lock_guard<std::mutex> l(mutex_); paused_ = p; }
 void SimLink::setTimeScale(double s) { std::lock_guard<std::mutex> l(mutex_); timeScale_ = s; }
+void SimLink::setPairingKey(const bb::rmt::PairingKey& key) { std::lock_guard<std::mutex> l(mutex_); key_ = key; keyChanged_ = true; }
 void SimLink::reset() { std::lock_guard<std::mutex> l(mutex_); resetReq_ = true; }
 void SimLink::setCourse(bool on) {
     std::lock_guard<std::mutex> l(mutex_);
@@ -100,6 +101,14 @@ void SimLink::run() {
         snap_.error = "Could not start the transport (see the terminal output)";
         return;
     }
+    {
+        std::lock_guard<std::mutex> l(mutex_);
+        key_ = options_.pairingKey;
+        keyChanged_ = false;
+        protocol->setPairingKey(key_);
+        snap_.hasKey = key_.valid;
+        snap_.keyID = key_.valid ? key_.keyID() : 0;
+    }
     protocol->setDroidType((DroidType)api.droidType);
     protocol->setModelName(api.modelName);
     Receiver* rx = protocol->createReceiver();
@@ -148,6 +157,12 @@ void SimLink::run() {
         {   // under the lock
             std::lock_guard<std::mutex> l(mutex_);
             paired_ = names;
+            if(keyChanged_) {
+                keyChanged_ = false;
+                protocol->setPairingKey(key_);
+                snap_.hasKey = key_.valid;
+                snap_.keyID = key_.valid ? key_.keyID() : 0;
+            }
             if(resetReq_) {
                 resetReq_ = false; sim_.reset(); sim_.setDriveOn(driveOn_); if(course_) course_->reset(); acc = 0;
                 trail_.clear(); plotRows_.clear(); trailAcc_ = plotAcc_ = 0;

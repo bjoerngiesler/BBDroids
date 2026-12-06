@@ -59,6 +59,7 @@ struct AppOptions {
     SimOptions sim;
     std::string droid = "do", program;
     std::string dataDir, model, screenshot, tab, urdf;
+    std::string keyFile;                // the password's key (never the password) is kept here
     bool zUp = false, simpleModel = false, headless = false;
     int turns = 0;
     double seconds = 0, screenshotAfter = 3;
@@ -78,6 +79,8 @@ static void usage() {
            "  --tab <tab>           open the panel on this tab: drive, droid (parameters) or physics\n"
            "  --cam-offset <deg>    camera angle from straight behind at the start (default 30; 90 = from the right)\n"
            "  --course              start with the obstacle course\n"
+           "  --password <pw>       (see below) the droid's password, as a builder compiles it into a droid. Only its key\n"
+           "                        is kept (in the data folder); without --password, the kept key is used\n"
            "  --data-dir <dir>      where pairing and mixes are kept (default: the app's settings folder)\n"
            "  --headless            no window: print the state once a second\n"
            "  --seconds <n>         stop after n seconds\n"
@@ -114,6 +117,22 @@ static bool parseArgs(int argc, char** argv, AppOptions& o) {
     return true;
 }
 
+static bb::rmt::PairingKey loadKey(const std::string& file) {
+    std::string hex;
+    if(FILE* f = fopen(file.c_str(), "r")) {
+        char buf[64] = {0};
+        if(fgets(buf, sizeof buf, f)) hex = buf;
+        fclose(f);
+    }
+    while(!hex.empty() && (hex.back() == '\n' || hex.back() == '\r' || hex.back() == ' ')) hex.pop_back();
+    return bb::rmt::PairingKey::fromHex(hex);
+}
+
+static void saveKey(const std::string& file, const bb::rmt::PairingKey& key) {
+    if(FILE* f = fopen(file.c_str(), "w")) { fprintf(f, "%s\n", key.toHex().c_str()); fclose(f); }
+    else fprintf(stderr, "Can't keep the key in %s\n", file.c_str());
+}
+
 // Pairing, mixes and the BLE node ID are kept in the data directory: the app works there.
 static void enterDataDir(AppOptions& o) {
     if(!o.model.empty()) o.model = std::filesystem::absolute(o.model).string();
@@ -126,6 +145,13 @@ static void enterDataDir(AppOptions& o) {
         if(chdir(dir.c_str()) != 0) fprintf(stderr, "Can't work in %s; pairing goes to the current directory\n", dir.c_str());
     }
     o.sim.stateFile = "pairing_" + o.sim.name + "_" + transportKey(o.sim.transport) + ".bin";
+    o.keyFile = "key_" + o.sim.name + ".txt";
+    if(!o.sim.transport.password.empty()) {
+        o.sim.pairingKey = bb::rmt::PairingKey::fromPassword(o.sim.transport.password);
+        saveKey(o.keyFile, o.sim.pairingKey);
+    } else o.sim.pairingKey = loadKey(o.keyFile);
+    if(o.sim.pairingKey.valid) printf("Password set (key ID %08x)\n", (unsigned)o.sim.pairingKey.keyID());
+    else printf("No password: nothing can pair until one is set (--password, or in the window)\n");
 }
 
 static int runHeadless(AppOptions& o, const simcore::SimPlugin& plugin) {
@@ -338,6 +364,27 @@ static void physicsPanel(SimLink& link) {
     ImGui::EndChild();
 }
 
+// The droid's password: what a builder compiles into a real droid. Changing it affects new pairings only.
+static void passwordField(SimLink& link, const SimSnapshot& s, const AppOptions& o) {
+    static char pw[64] = "";
+    if(s.hasKey) ImGui::TextColored(ImColor(ui::MUTED), "Password set (key ID %08x)", (unsigned)s.keyID);
+    else ImGui::TextColored(ImColor(ui::WARN), "No password: nothing can pair");
+    ImGui::SetNextItemWidth(160);
+    bool enter = ImGui::InputTextWithHint("##pw", s.hasKey ? "new password" : "password", pw, sizeof pw,
+                                          ImGuiInputTextFlags_Password | ImGuiInputTextFlags_EnterReturnsTrue);
+    ImGui::SameLine();
+    ImGui::BeginDisabled(pw[0] == 0);
+    if((ImGui::Button("Set") || enter) && pw[0] != 0) {
+        bb::rmt::PairingKey key = bb::rmt::PairingKey::fromPassword(pw);
+        saveKey(o.keyFile, key);
+        link.setPairingKey(key);
+        memset(pw, 0, sizeof pw);
+    }
+    ImGui::EndDisabled();
+    if(ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+        ImGui::SetTooltip("Remotes and Monaco Deck need this password to pair.\nPairings made before keep working.");
+}
+
 static void drivePanel(SimLink& link, const SimSnapshot& s, const AppOptions& o, bool& camFollow);
 
 // Side and front elevations: the model in orthographic cutaway views (shell links cut open, inside links shown),
@@ -464,6 +511,7 @@ static void drivePanel(SimLink& link, const SimSnapshot& s, const AppOptions& o,
         if(s.remoteLive) ImGui::TextColored(ImColor(ui::OK), "Remote drives: %.0f packets/s", s.packetRate);
         else ImGui::TextColored(ImColor(ui::MUTED), "No remote sending: the keyboard drives");
     }
+    passwordField(link, s, o);
 
     const BBSimPlugin& api = link.plugin().api();
     ImGui::SeparatorText("Drive");
