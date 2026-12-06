@@ -1,19 +1,21 @@
 /*
-  BBRemotes Simulator -- a simulated D-O that remotes pair with like with the real droid: a Monaco receiver with
-  D-O's inputs and default mixes, driving a port of the browser simulation's physics and firmware replica
-  (DOSim), drawn with Monaco Deck's 3D view. No SimBridge and no browser in between; the simulation runs on
-  its own thread in real time, independent of the drawing.
+  BBRemotes Simulator -- a simulated droid that remotes pair with like with the real droid: a Monaco receiver with
+  the droid's inputs and default mixes, driving the droid's simulation (a plugin, see include/BBSimPlugin.h: D-O,
+  BB-8), drawn with Monaco Deck's 3D view. No SimBridge and no browser in between; the simulation runs on its
+  own thread in real time, independent of the drawing.
 
-    bbr_simulator [transport options] [--name <name>] [--model <file> [--z-up] [--turns <n>]] [--simple-model]
-                  [--data-dir <dir>] [--screenshot <file.bmp> [--screenshot-after <s>]] [--seconds <n>]
+    bbr_simulator [--droid do|bb8|<plugin file>] [transport options] [--name <name>] [--model <file> [--z-up]
+                  [--turns <n>]] [--simple-model] [--data-dir <dir>] [--screenshot <file.bmp> [--screenshot-after <s>]]
+                  [--seconds <n>]
     bbr_simulator --headless [--seconds <n>] [...]     no window: prints the state once a second (tests)
 
   Transport options as for the Monaco host tools (Transport.h): UDP on the LAN by default, --sat <device>
-  [--sat-bridge <radio>], --ble. Keys: W/S drive, A/D turn, Q/E neck lean (while no remote sends), Space pause,
-  R reset; drag to turn the camera, scroll to zoom.
+  [--sat-bridge <radio>], --ble. Keys (while no remote sends) as the plugin says, e.g. W/S drive, A/D turn;
+  Space pause, R reset; drag to turn the camera, scroll to zoom.
 */
 #include "SimLink.h"
 #include "DroidView.h"
+#include "SimPlugin.h"
 #include "SimParams.h"
 #include "SimTelemetry.h"
 #include "ModelAnimator.h"
@@ -55,6 +57,7 @@ namespace ui {
 
 struct AppOptions {
     SimOptions sim;
+    std::string droid = "do", program;
     std::string dataDir, model, screenshot, tab, urdf;
     bool zUp = false, simpleModel = false, headless = false;
     int turns = 0;
@@ -64,13 +67,14 @@ struct AppOptions {
 };
 
 static void usage() {
-    ::printf("bbr_simulator -- a simulated D-O for remotes and Monaco Deck\n\n"
+    ::printf("bbr_simulator -- a simulated droid for remotes and Monaco Deck\n\n"
            "Usage: bbr_simulator [options]\n\n"
-           "  --name <name>         what remotes see when they search (default: DOSim)\n"
+           "  --droid <id|file>     the droid: a plugin from the droids folder (do, bb8) or a plugin file (default: do)\n"
+           "  --name <name>         what remotes see when they search (default: the droid's, e.g. DOSim)\n"
            "  --model <file>        an OBJ or STL model instead of the URDF model (unarticulated)\n"
            "    --z-up, --turns <n> its up axis is z / turn it by n quarter turns\n"
-           "  --urdf <file>         this URDF model (default: the model \"DO\" from the model folders, see apps/models)\n"
-           "  --simple-model        the simple D-O of primitives instead of the URDF model\n"
+           "  --urdf <file>         this URDF model (default: the droid's model from the model folders, see apps/models)\n"
+           "  --simple-model        D-O only: the simple D-O of primitives instead of the URDF model\n"
            "  --tab <tab>           open the panel on this tab: drive, droid (parameters) or physics\n"
            "  --cam-offset <deg>    camera angle from straight behind at the start (default 30; 90 = from the right)\n"
            "  --course              start with the obstacle course\n"
@@ -79,7 +83,7 @@ static void usage() {
            "  --seconds <n>         stop after n seconds\n"
            "  --screenshot <f.bmp>  save the window after --screenshot-after seconds (default 3)\n\n"
            "%s\n"
-           "Keys: W/S drive, A/D turn, Q/E neck lean (while no remote sends), Space pause, R reset.\n", transportHelp());
+           "Keys: as the droid's panel says (e.g. W/S drive, A/D turn) while no remote sends; Space pause, R reset.\n", transportHelp());
 }
 
 static bool parseArgs(int argc, char** argv, AppOptions& o) {
@@ -90,6 +94,7 @@ static bool parseArgs(int argc, char** argv, AppOptions& o) {
         auto next = [&](std::string& v) { if(i + 1 >= rest.size()) { fprintf(stderr, "%s needs a value\n", a.c_str()); return false; } v = rest[++i]; return true; };
         std::string v;
         if(a == "--name") { if(!next(o.sim.name)) return false; }
+        else if(a == "--droid") { if(!next(o.droid)) return false; }
         else if(a == "--model") { if(!next(o.model)) return false; }
         else if(a == "--z-up") o.zUp = true;
         else if(a == "--turns") { if(!next(v)) return false; o.turns = atoi(v.c_str()); }
@@ -105,7 +110,7 @@ static bool parseArgs(int argc, char** argv, AppOptions& o) {
         else if(a == "--screenshot-after") { if(!next(v)) return false; o.screenshotAfter = atof(v.c_str()); }
         else { fprintf(stderr, "Unknown option %s (--help lists them)\n", a.c_str()); return false; }
     }
-    if(!bb::rmt::isValidPackedName(o.sim.name, 17)) { fprintf(stderr, "Names: up to 17 characters from A-Z, a-z, 0-9 and _\n"); return false; }
+    if(!o.sim.name.empty() && !bb::rmt::isValidPackedName(o.sim.name, 17)) { fprintf(stderr, "Names: up to 17 characters from A-Z, a-z, 0-9 and _\n"); return false; }
     return true;
 }
 
@@ -123,29 +128,30 @@ static void enterDataDir(AppOptions& o) {
     o.sim.stateFile = "pairing_" + o.sim.name + "_" + transportKey(o.sim.transport) + ".bin";
 }
 
-static int runHeadless(AppOptions& o) {
-    SimLink link;
+static int runHeadless(AppOptions& o, const simcore::SimPlugin& plugin) {
+    SimLink link(plugin);
     simparams::registerDroidParameters(link);
     simtelemetry::registerChannels(link);
-    simparams::loadPhysics(link, "physics.txt");
+    simparams::loadPhysics(link, simparams::physicsFile(link));
     link.start(o.sim);
-    double travelled = 0, lastX = 0;
+    if(o.course) link.setCourse(true);
+    double travelled = 0, lastX = 0, lastZ = 0;
     bool wasLive = false;
     unsigned long start = millis(), lastPrint = 0;
     while(o.seconds <= 0 || millis() - start < o.seconds * 1000) {
         SimSnapshot s = link.snapshot();
         if(!s.error.empty()) { printf("%s\n", s.error.c_str()); return 1; }
-        travelled += fabs(s.distL + s.distR) / 2 - lastX; lastX = fabs(s.distL + s.distR) / 2;
+        travelled += hypot(s.state.x - lastX, s.state.z - lastZ); lastX = s.state.x; lastZ = s.state.z;
         wasLive = wasLive || s.remoteLive;
         if(millis() - lastPrint >= 1000) {
             lastPrint = millis();
-            ::printf("SIM t=%.1f mode=%s x=%.2f z=%.2f v=%.0fmm/s pitch=%.1f remote=%s rate=%.0f paired=%zu\n", s.t, dosim::modeName(s.mode),
-                   s.wX, s.wZ, s.xd * 1000, s.pitch, s.remoteLive ? "live" : "-", s.packetRate, s.paired.size());
+            ::printf("SIM t=%.1f mode=%d x=%.2f z=%.2f v=%.0fmm/s pitch=%.1f roll=%.1f remote=%s rate=%.0f paired=%zu\n", s.state.t, s.state.telMode,
+                   s.state.x, s.state.z, s.state.speed * 1000, s.state.telPitch, s.state.telRoll, s.remoteLive ? "live" : "-", s.packetRate, s.paired.size());
         }
         delay(10);
     }
     SimSnapshot s = link.snapshot();
-    ::printf("SIM done: remote %s, %.2f m from the start\n", wasLive ? "drove" : "never sent", hypot(s.wX, s.wZ));
+    ::printf("SIM done: remote %s, %.2f m from the start, %.2f m travelled\n", wasLive ? "drove" : "never sent", hypot(s.state.x, s.state.z), travelled);
     link.stop();
     return 0;
 }
@@ -192,26 +198,30 @@ static void setupStyle() {
     style.Colors[ImGuiCol_PopupBg] = ImColor(ui::PANEL);
 }
 
-// Speed over the last 10 s: setpoint (stick or position controller), ramped setpoint, actual over ground
-static void speedPlot(const SimSnapshot& s, float height) {
+// The plugin's plot over the last 10 s
+static void plotPanel(const BBSimPlugin& api, const SimSnapshot& s, float height) {
+    static const ImU32 colors[] = {ui::MUTED, ui::ACCENT, ui::OK, ui::BLUE};
     ImVec2 p0 = ImGui::GetCursorScreenPos(), size(ImGui::GetContentRegionAvail().x, height);
     ImGui::Dummy(size);
     ImDrawList* dl = ImGui::GetWindowDrawList();
     dl->AddRectFilled(p0, ImVec2(p0.x + size.x, p0.y + size.y), IM_COL32(11, 15, 20, 255), 8);
-    if(s.log.size() < 2) return;
-    double tEnd = s.log.back().t, m = 1000;
-    for(const auto& x: s.log) m = std::max({m, fabs(x.vSP), fabs(x.vCmd), fabs(x.vGround)});
-    auto X = [&](double t) { return p0.x + 6 + (float)((t - (tEnd - 10)) / 10) * (size.x - 12); };
-    auto Y = [&](double v) { return p0.y + size.y / 2 - (float)(v / m) * (size.y / 2 - 8); };
-    dl->AddLine(ImVec2(p0.x + 6, Y(0)), ImVec2(p0.x + size.x - 6, Y(0)), ui::BORDER, 1);
-    struct Series { double dosim::Sample::*f; ImU32 col; float w; };
-    for(Series ser: {Series{&dosim::Sample::vSP, ui::MUTED, 1.2f}, Series{&dosim::Sample::vCmd, ui::ACCENT, 2}, Series{&dosim::Sample::vGround, ui::OK, 2}}) {
-        for(size_t i = 1; i < s.log.size(); i++)
-            dl->AddLine(ImVec2(X(s.log[i - 1].t), Y(s.log[i - 1].*ser.f)), ImVec2(X(s.log[i].t), Y(s.log[i].*ser.f)), ser.col, ser.w);
+    if(s.plotT.size() >= 2) {
+        double tEnd = s.plotT.back(), m = api.plotRange > 0 ? api.plotRange : 1;
+        for(const auto& ser: s.plot) for(double v: ser) m = std::max(m, fabs(v));
+        auto X = [&](double t) { return p0.x + 6 + (float)((t - (tEnd - 10)) / 10) * (size.x - 12); };
+        auto Y = [&](double v) { return p0.y + size.y / 2 - (float)(v / m) * (size.y / 2 - 8); };
+        dl->AddLine(ImVec2(p0.x + 6, Y(0)), ImVec2(p0.x + size.x - 6, Y(0)), ui::BORDER, 1);
+        for(size_t k = 0; k < s.plot.size(); k++)
+            for(size_t i = 1; i < s.plotT.size(); i++)
+                dl->AddLine(ImVec2(X(s.plotT[i - 1]), Y(s.plot[k][i - 1])), ImVec2(X(s.plotT[i]), Y(s.plot[k][i])), colors[k % 4], k == 0 ? 1.2f : 2);
+        char lab[32];
+        snprintf(lab, sizeof lab, "%.0f %s", m, api.plotUnit ? api.plotUnit : "");
+        dl->AddText(ImVec2(p0.x + 8, p0.y + 4), ui::MUTED, lab);
     }
-    char lab[32];
-    snprintf(lab, sizeof lab, "%.0f mm/s", m);
-    dl->AddText(ImVec2(p0.x + 8, p0.y + 4), ui::MUTED, lab);
+    for(int k = 0; k < api.numPlot; k++) {
+        if(k) ImGui::SameLine();
+        ImGui::TextColored(ImColor(colors[k % 4]), "%s", api.plot[k].label);
+    }
 }
 
 static void row(const char* label, const char* fmt, ...) {
@@ -238,12 +248,12 @@ static void parameterSlider(const char* id, const char* label, float v, float lo
 }
 
 // The droid's firmware parameters (registry): the same values a configurator sees and changes over Monaco
-static void droidParametersPanel() {
+static void droidParametersPanel(SimLink& link) {
     ImGui::TextColored(ImColor(ui::MUTED), "As on the droid: Monaco Deck's Parameters tab\nshows and changes these too.");
     if(ImGui::Button("Save")) simparams::saveDroidParameters();
     if(ImGui::IsItemHovered()) ImGui::SetTooltip("Keep these values for the next start (as \"Save on droid\")");
     ImGui::SameLine();
-    if(ImGui::Button("Firmware defaults")) simparams::resetDroidParameters();
+    if(ImGui::Button("Firmware defaults")) simparams::resetDroidParameters(link);
     ImGui::BeginChild("droidparams");
     ParameterRegistry& reg = ParameterRegistry::global();
     for(uint8_t gi = 0; gi < reg.numGroups(); gi++) {
@@ -270,54 +280,99 @@ static void droidParametersPanel() {
     ImGui::EndChild();
 }
 
+static std::vector<std::string> splitChoices(const char* c) {
+    std::vector<std::string> out;
+    std::string cur;
+    for(const char* p = c ? c : ""; *p; p++) { if(*p == '|') { out.push_back(cur); cur.clear(); } else cur += *p; }
+    out.push_back(cur);
+    return out;
+}
+
+// One of the plugin's parameters (physics or control), by its type
+static void pluginParam(SimLink& link, int i) {
+    const BBSimParam& d = link.plugin().api().params[i];
+    const char* label = d.label ? d.label : d.name;
+    ImGui::PushID(i);
+    if(d.type == BBSIM_BOOL) {
+        bool b = link.param(i) != 0;
+        if(ImGui::Checkbox(label, &b)) link.setParam(i, b ? 1 : 0);
+    } else if(d.type == BBSIM_SIGN) {
+        int v = link.param(i) < 0 ? 0 : 1;
+        ImGui::TextColored(ImColor(ui::MUTED), "%s", label);
+        if(ImGui::RadioButton("-1", v == 0)) link.setParam(i, -1);
+        ImGui::SameLine();
+        if(ImGui::RadioButton("+1", v == 1)) link.setParam(i, 1);
+    } else if(d.type == BBSIM_CHOICE) {
+        std::vector<std::string> choices = splitChoices(d.choices);
+        int v = (int)link.param(i);
+        ImGui::SetNextItemWidth(-90);
+        if(ImGui::BeginCombo(label, v >= 0 && v < (int)choices.size() ? choices[v].c_str() : "Custom")) {
+            for(int k = 0; k < (int)choices.size(); k++) if(ImGui::Selectable(choices[k].c_str(), k == v)) link.setParam(i, k);
+            ImGui::EndCombo();
+        }
+    } else {
+        parameterSlider(d.name, label, (float)link.param(i), (float)d.min, (float)d.max, d.unit, d.help ? d.help : "", [&link, i](float v) { link.setParam(i, v); });
+    }
+    if(d.help && *d.help && d.type != BBSIM_FLOAT && ImGui::IsItemHovered()) ImGui::SetTooltip("%s", d.help);
+    ImGui::PopID();
+}
+
 // The model's physics: private to the simulator
 static void physicsPanel(SimLink& link) {
+    const BBSimPlugin& api = link.plugin().api();
     ImGui::TextColored(ImColor(ui::MUTED), "The simulated droid's build. Only here, not\nvisible to remotes.");
-    if(ImGui::Button("Save")) simparams::savePhysics(link, "physics.txt");
+    if(ImGui::Button("Save")) simparams::savePhysics(link, simparams::physicsFile(link));
     ImGui::SameLine();
     if(ImGui::Button("Defaults")) simparams::resetPhysics(link);
-    // floor presets (constant and viscous rolling resistance), as in the BB-8 simulation
-    int ground = -1;
-    double crr = link.param(&dosim::Params::crr), cr = link.param(&dosim::Params::cRoll);
-    for(int i = 0; i < dosim::NUM_GROUNDS; i++) if(fabs(crr - dosim::GROUNDS[i].crr) < 1e-9 && fabs(cr - dosim::GROUNDS[i].cRoll) < 1e-9) ground = i;
-    ImGui::SetNextItemWidth(-60);
-    if(ImGui::BeginCombo("Ground", ground >= 0 ? dosim::GROUNDS[ground].label : "Custom")) {
-        for(int i = 0; i < dosim::NUM_GROUNDS; i++)
-            if(ImGui::Selectable(dosim::GROUNDS[i].label, i == ground)) {
-                link.setParam(&dosim::Params::crr, dosim::GROUNDS[i].crr);
-                link.setParam(&dosim::Params::cRoll, dosim::GROUNDS[i].cRoll);
-            }
-        ImGui::EndCombo();
-    }
+    // presets (choices) above the sections
+    for(int i = 0; i < api.numParams; i++) if(api.params[i].kind == BBSIM_PHYSICS && api.params[i].type == BBSIM_CHOICE) pluginParam(link, i);
     ImGui::BeginChild("physics");
-    const char* section = "";
-    bool open = false;
-    for(int i = 0; i < simparams::NUM_PHYSICS; i++) {
-        const simparams::PhysicsDef& d = simparams::PHYSICS[i];
-        if(strcmp(section, d.section) != 0) { section = d.section; open = ImGui::CollapsingHeader(section, i == 0 ? ImGuiTreeNodeFlags_DefaultOpen : 0); }
-        if(!open) continue;
-        if(d.boolField) {
-            bool b = link.boolParam(d.boolField);
-            ImGui::PushID(d.key);
-            if(ImGui::Checkbox(d.label, &b)) link.setBoolParam(d.boolField, b);
-            ImGui::PopID();
-        } else if(d.step >= 2) {   // a sign: -1 or +1
-            int v = link.param(d.field) < 0 ? 0 : 1;
-            ImGui::PushID(d.key);
-            ImGui::TextColored(ImColor(ui::MUTED), "%s", d.label);
-            if(ImGui::RadioButton("-1", v == 0)) link.setParam(d.field, -1);
-            ImGui::SameLine();
-            if(ImGui::RadioButton("+1", v == 1)) link.setParam(d.field, 1);
-            ImGui::PopID();
-        } else {
-            double dosim::Params::* f = d.field;
-            parameterSlider(d.key, d.label, (float)link.param(f), (float)d.min, (float)d.max, d.unit, "", [&link, f](float v) { link.setParam(f, v); });
-        }
+    std::string section;
+    bool open = false, first = true;
+    for(int i = 0; i < api.numParams; i++) {
+        const BBSimParam& d = api.params[i];
+        if(d.kind != BBSIM_PHYSICS || d.type == BBSIM_CHOICE) continue;
+        if(section != d.group) { section = d.group; open = ImGui::CollapsingHeader(d.group, first ? ImGuiTreeNodeFlags_DefaultOpen : 0); first = false; }
+        if(open) pluginParam(link, i);
     }
     ImGui::EndChild();
 }
 
 static void drivePanel(SimLink& link, const SimSnapshot& s, const AppOptions& o, bool& camFollow);
+
+// Side and front elevations: the model in orthographic cutaway views (shell links cut open, inside links shown),
+// fixed to the droid -- e.g. BB-8's counterweight swinging inside the ball. Ground ticks every 0.25 m move with
+// the distance driven.
+static bool g_showElevations = true;
+static void drawElevation(ImDrawList* dl, DroidView& droid, ImVec2 p0, ImVec2 size, bool side, std::map<std::string, float> joints,
+                          float modelY, float groundY, float travelled) {
+    ImVec2 p1(p0.x + size.x, p0.y + size.y);
+    dl->AddRectFilled(p0, p1, IM_COL32(22, 27, 35, 235), 8);
+    dl->AddRect(p0, p1, IM_COL32(60, 70, 86, 255), 8);
+    dl->PushClipRect(ImVec2(p0.x + 1, p0.y + 1), ImVec2(p1.x - 1, p1.y - 1), true);
+    joints["base_x"] = joints["base_y"] = joints["base_yaw"] = 0;   // fixed to the droid
+    float height = std::max(0.2f, droid.urdfHeight() + (modelY - groundY));
+    float top = modelY + droid.urdfHeight();
+    float ppm = std::min((size.y - 56) / height, size.x * 0.8f / height);   // pixels per metre
+    DroidView::Camera cam;
+    cam.ortho = true; cam.cutaway = true; cam.elevation = 0;
+    cam.azimuth = side ? 0 : 90;   // from the droid's right (forward to the right), from the front (its right on the left)
+    cam.targetY = (top + groundY) / 2;
+    ImVec2 c(p0.x + size.x / 2, p0.y + 26 + (size.y - 26 - 20) / 2);
+    // the ground, with ticks every 0.25 m (labels every metre) moving under the droid in the side view
+    float gy = c.y + (cam.targetY - groundY) * ppm;
+    dl->AddLine(ImVec2(p0.x, gy), ImVec2(p1.x, gy), IM_COL32(150, 160, 175, 255), 1.5f);
+    float span = size.x / ppm / 2 + 0.3f, off = side ? travelled : 0;
+    for(int k = (int)floorf((off - span) / 0.25f); k <= (int)ceilf((off + span) / 0.25f); k++) {
+        float x = c.x + (k * 0.25f - off) * ppm;
+        bool major = k % 4 == 0;
+        dl->AddLine(ImVec2(x, gy), ImVec2(x, gy + (major ? 9 : 5)), IM_COL32(120, 130, 145, 255), 1);
+        if(major && side) { char b[16]; snprintf(b, sizeof b, "%d m", k / 4); dl->AddText(ImVec2(x + 3, gy + 2), ui::MUTED, b); }
+    }
+    droid.drawURDF(dl, c, ppm, cam, joints, modelY);
+    dl->AddText(ImVec2(p0.x + 10, p0.y + 6), ui::MUTED, side ? "Side (from the right, forward ->)" : "Front (its right <-)");
+    dl->PopClipRect();
+}
 
 // ---- the obstacle course as scene triangles (world frame: x forward, y up, z right)
 static void addTri(std::vector<DroidView::SceneTri>& out, const double* a, const double* b, const double* c, float r, float g, float bl) {
@@ -331,7 +386,7 @@ static void addBox(std::vector<DroidView::SceneTri>& out, const double c[8][3], 
     static const int f[6][4] = {{0, 2, 3, 1}, {4, 5, 7, 6}, {0, 1, 5, 4}, {2, 6, 7, 3}, {0, 4, 6, 2}, {1, 3, 7, 5}};
     for(auto& q: f) { addTri(out, c[q[0]], c[q[1]], c[q[2]], r, g, b); addTri(out, c[q[0]], c[q[2]], c[q[3]], r, g, b); }
 }
-static void courseScene(const dosim::Course& course, double seesawAngle, const std::vector<bool>& hit, std::vector<DroidView::SceneTri>& out) {
+static void courseScene(const simcore::Course& course, double seesawAngle, const std::vector<bool>& hit, std::vector<DroidView::SceneTri>& out) {
     static std::vector<DroidView::SceneTri> ramps;   // static: the surface profile doesn't change
     if(ramps.empty()) {
         for(const auto& r: course.ramps) {
@@ -381,12 +436,13 @@ static void panel(SimLink& link, const SimSnapshot& s, const AppOptions& o, bool
     float w = 380;
     ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x - w - 12, 12));
     ImGui::SetNextWindowSize(ImVec2(w, io.DisplaySize.y - 24));
-    ImGui::Begin("D-O Simulator", nullptr, ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoCollapse);
+    std::string title = std::string(link.plugin().api().title) + " Simulator";
+    ImGui::Begin(title.c_str(), nullptr, ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoCollapse);
     if(!ImGui::BeginTabBar("tabs")) { ImGui::End(); return; }
     static bool first = true;   // --tab: selected once, at the start
     auto flags = [&](const char* key) { return first && o.tab == key ? ImGuiTabItemFlags_SetSelected : 0; };
     if(ImGui::BeginTabItem("Drive", nullptr, flags("drive"))) { drivePanel(link, s, o, camFollow); ImGui::EndTabItem(); }
-    if(ImGui::BeginTabItem("Droid parameters", nullptr, flags("droid"))) { droidParametersPanel(); ImGui::EndTabItem(); }
+    if(ImGui::BeginTabItem("Droid parameters", nullptr, flags("droid"))) { droidParametersPanel(link); ImGui::EndTabItem(); }
     if(ImGui::BeginTabItem("Physics", nullptr, flags("physics"))) { physicsPanel(link); ImGui::EndTabItem(); }
     first = false;
     ImGui::EndTabBar();
@@ -409,50 +465,45 @@ static void drivePanel(SimLink& link, const SimSnapshot& s, const AppOptions& o,
         else ImGui::TextColored(ImColor(ui::MUTED), "No remote sending: the keyboard drives");
     }
 
+    const BBSimPlugin& api = link.plugin().api();
     ImGui::SeparatorText("Drive");
-    bool on = s.input.driveOn;
+    bool on = s.driveOn;
     if(ImGui::Checkbox("Drive on", &on)) link.setDriveOn(on);
     ImGui::SameLine();
     if(ImGui::Button(s.paused ? "Resume" : "Pause")) link.setPaused(!s.paused);
     ImGui::SameLine();
     if(ImGui::Button("Reset")) link.reset();
-    static const char* modes[] = {"Velocity", "Position", "Auto position"};
-    int mode = s.driveMode;
-    ImGui::SetNextItemWidth(170);
-    if(ImGui::Combo("Mode", &mode, modes, 3)) link.setDriveMode(mode);
+    for(int i = 0; i < api.numParams; i++) if(api.params[i].kind == BBSIM_CONTROL) pluginParam(link, i);
     static const double scales[] = {1, 0.5, 0.25, 0.1};
     static const char* scaleNames[] = {"Real time", "0.5x", "0.25x", "0.1x"};
     int sc = 0;
     for(int i = 0; i < 4; i++) if(fabs(s.timeScale - scales[i]) < 1e-6) sc = i;
-    ImGui::SetNextItemWidth(170);
+    ImGui::SetNextItemWidth(-90);
     if(ImGui::Combo("Speed", &sc, scaleNames, 4)) link.setTimeScale(scales[sc]);
     ImGui::Checkbox("Camera follows", &camFollow);
+    ImGui::SameLine();
+    ImGui::Checkbox("Side and front views (V)", &g_showElevations);
     bool course = s.course;
     if(ImGui::Checkbox("Obstacle course", &course)) link.setCourse(course);
     if(ImGui::IsItemHovered()) ImGui::SetTooltip("Slalom, ramps at 5 / 10 / 12.5 / 15 %%, a seesaw -- straight ahead (resets the droid)");
 
     ImGui::SeparatorText("Droid");
     if(ImGui::BeginTable("readout", 2, ImGuiTableFlags_SizingStretchProp)) {
-        row("Mode", "%s", dosim::modeName(s.mode));
-        row("Speed over ground", "%.0f mm/s", s.xd * 1000);
-        row("Setpoint / ramped", "%.0f / %.0f mm/s", s.goalVel, s.curVel);
-        row("Pitch (IMU)", "%.1f deg", s.pitch);
-        row("Neck servo", "%.1f deg", s.neckGoal);
-        row("PWM left / right", "%.0f / %.0f", s.pwmL, s.pwmR);
-        row("Yaw rate", "%.0f deg/s", s.psiDot * dosim::R2D);
-        row("Lateral accel.", "%.2f of %.1f m/s2", s.lateralAccel, s.lateralLimit);
-        row("Inputs vel / turn", "%.2f / %.2f", s.input.vel, s.input.rot);
+        for(const auto& r: s.readouts) row(r.first.c_str(), "%s", r.second.c_str());
         if(s.course) row("Cones hit", "%d of %zu", s.conesHit, s.coneHit.size());
-        row("Time", "%.1f s", s.t);
+        row("Time", "%.1f s", s.state.t);
         ImGui::EndTable();
     }
-    ImGui::SeparatorText("Speed, last 10 s");
-    speedPlot(s, 120);
-    ImGui::TextColored(ImColor(ui::MUTED), "setpoint");  ImGui::SameLine();
-    ImGui::TextColored(ImColor(ui::ACCENT), "ramped");   ImGui::SameLine();
-    ImGui::TextColored(ImColor(ui::OK), "over ground");
+    ImGui::SeparatorText(api.plotTitle ? api.plotTitle : "Plot");
+    plotPanel(api, s, 120);
     ImGui::Spacing();
-    ImGui::TextColored(ImColor(ui::MUTED), "W/S drive, A/D turn, Q/E neck lean, Space pause,\nR reset. Drag to turn the camera, scroll to zoom.");
+    ImGui::TextColored(ImColor(ui::MUTED), "%s, Space pause,\nR reset. Drag to turn the camera, scroll to zoom.", api.keyHelp ? api.keyHelp : "");
+}
+
+// A channel's value by name from a snapshot (0 if the plugin has no such channel)
+static double channelValue(const simcore::SimPlugin& plugin, const SimSnapshot& s, const char* name) {
+    int i = plugin.channelIndex(name);
+    return i >= 0 && i < (int)s.channels.size() ? s.channels[i] : 0;
 }
 
 int main(int argc, char** argv) {
@@ -460,11 +511,24 @@ int main(int argc, char** argv) {
     if(wantsHelp(argc, argv)) { usage(); return 0; }
     AppOptions opt;
     if(!parseArgs(argc, argv, opt)) return 1;
+    // the droid plugin (before entering the data directory: it's found relative to the program)
+    std::string err;
+    std::unique_ptr<simcore::SimPlugin> plugin = simcore::SimPlugin::load(opt.droid, argv[0], err);
+    if(!plugin) {
+        fprintf(stderr, "%s\n", err.c_str());
+        std::vector<std::string> ids = simcore::SimPlugin::available(argv[0]);
+        if(!ids.empty()) { fprintf(stderr, "Droids available:"); for(auto& id: ids) fprintf(stderr, " %s", id.c_str()); fprintf(stderr, "\n"); }
+        return 1;
+    }
+    const BBSimPlugin& api = plugin->api();
+    if(opt.sim.name.empty()) opt.sim.name = api.defaultName;
+    printf("Droid: %s (%s)\n", api.title, plugin->path().c_str());
     enterDataDir(opt);
-    if(opt.headless) return runHeadless(opt);
+    if(opt.headless) return runHeadless(opt, *plugin);
 
     if(!SDL_Init(SDL_INIT_VIDEO)) { fprintf(stderr, "SDL_Init: %s\n", SDL_GetError()); return 1; }
-    SDL_Window* window = SDL_CreateWindow("BBRemotes Simulator -- D-O", 1400, 860, SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY);
+    std::string windowTitle = std::string("BBRemotes Simulator -- ") + api.title;
+    SDL_Window* window = SDL_CreateWindow(windowTitle.c_str(), 1400, 860, SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY);
     if(window == nullptr) { fprintf(stderr, "SDL_CreateWindow: %s\n", SDL_GetError()); return 1; }
     SDL_Renderer* renderer = SDL_CreateRenderer(window, nullptr);
     if(renderer == nullptr) { fprintf(stderr, "SDL_CreateRenderer: %s\n", SDL_GetError()); return 1; }
@@ -487,30 +551,31 @@ int main(int argc, char** argv) {
     }
     // the URDF model (also what remotes are told to show), unless an OBJ/STL or the simple model was asked for
     if(!droid.loaded() && !opt.simpleModel) {
-        std::string path = !opt.urdf.empty() ? opt.urdf : findDroidModel(opt.sim.modelName, "models");
+        std::string path = !opt.urdf.empty() ? opt.urdf : findDroidModel(api.modelName, "models");
         std::string err;
-        if(!path.empty() && !droid.loadURDF(path, err, droidModelColors(path, "models"))) modelStatus = err;
+        if(path.empty()) modelStatus = std::string("No model \"") + api.modelName + "\" found";
+        else if(!droid.loadURDF(path, err, droidModelColors(path, "models"))) modelStatus = err;
         if(droid.isURDF()) printf("Model: %s\n", path.c_str());
     }
     if(!droid.loaded()) droid.loadSimpleDO();
     if(!modelStatus.empty()) fprintf(stderr, "%s -- showing the simple D-O\n", modelStatus.c_str());
 
-    SimLink link;
+    SimLink link(*plugin);
     simparams::registerDroidParameters(link);
     simtelemetry::registerChannels(link);
-    simparams::loadPhysics(link, "physics.txt");
+    simparams::loadPhysics(link, simparams::physicsFile(link));
     link.start(opt.sim);
     if(opt.course) link.setCourse(true);
     ModelAnimator animator;
     if(droid.isURDF()) animator.setModel(&droid.urdf());
-    dosim::Course courseGeometry;                    // for drawing (the simulation thread has its own)
+    simcore::Course courseGeometry;                  // for drawing (the simulation thread has its own)
     std::vector<DroidView::SceneTri> scene;
 
     DroidView::Camera cam;
-    cam.elevation = 16; cam.distance = 1.3f;
+    cam.elevation = 16; cam.distance = api.cameraDistance > 0 ? (float)api.cameraDistance : 1.3f;
     float camOffset = opt.camOffset;   // degrees from straight behind (follow mode)
     bool camFollow = true;
-    dosim::Input local;
+    std::vector<double> local(api.numInputs, 0);
     unsigned long appStart = millis(), lastFrame = millis();
     bool done = false, screenshotDone = opt.screenshot.empty();
     while(!done) {
@@ -523,25 +588,30 @@ int main(int argc, char** argv) {
                 SimSnapshot s = link.snapshot();
                 if(e.key.scancode == SDL_SCANCODE_SPACE) link.setPaused(!s.paused);
                 if(e.key.scancode == SDL_SCANCODE_R) link.reset();
+                if(e.key.scancode == SDL_SCANCODE_V && !io.WantTextInput) g_showElevations = !g_showElevations;
             }
         }
         float dt = (millis() - lastFrame) / 1000.0f;
         lastFrame = millis();
 
-        // Keyboard: ramps towards the keys' value (3/s), back to 0 when released -- as in the browser simulation
+        // Keyboard: the plugin's keyboard inputs ramp towards the keys' value, back to 0 when released
         const bool* keys = SDL_GetKeyboardState(nullptr);
-        auto keyAxis = [&](double& v, SDL_Scancode pos, SDL_Scancode neg, double rate) {
+        for(int i = 0; i < api.numInputs; i++) {
+            const BBSimInput& in = api.inputs[i];
+            SDL_Scancode pos, neg;
+            if(in.key == BBSIM_KEY_WS) { pos = SDL_SCANCODE_W; neg = SDL_SCANCODE_S; }
+            else if(in.key == BBSIM_KEY_AD) { pos = SDL_SCANCODE_D; neg = SDL_SCANCODE_A; }
+            else if(in.key == BBSIM_KEY_QE) { pos = SDL_SCANCODE_E; neg = SDL_SCANCODE_Q; }
+            else continue;
             // keeps driving while sliders are used -- only typing into a field takes the keys
             double goal = io.WantTextInput ? 0 : (keys[pos] ? 1 : 0) - (keys[neg] ? 1 : 0);
-            double d = goal - v, mx = rate * dt;
-            v += std::max(-mx, std::min(mx, d));
-        };
-        keyAxis(local.vel, SDL_SCANCODE_W, SDL_SCANCODE_S, 3);
-        keyAxis(local.rot, SDL_SCANCODE_D, SDL_SCANCODE_A, 3);
-        keyAxis(local.lean, SDL_SCANCODE_E, SDL_SCANCODE_Q, 2);
-        link.setLocalInput(local);
+            double d = goal - local[i], mx = in.keyRate * dt;
+            local[i] += std::max(-mx, std::min(mx, d));
+        }
+        link.setLocalInputs(local);
 
         SimSnapshot s = link.snapshot();
+        const BBSimState& st = s.state;
 
         ImGui_ImplSDLRenderer3_NewFrame();
         ImGui_ImplSDL3_NewFrame();
@@ -555,49 +625,57 @@ int main(int argc, char** argv) {
             }
             if(io.MouseWheel != 0) cam.distance = std::max(0.4f, std::min(6.0f, cam.distance * powf(0.9f, io.MouseWheel)));
         }
-        if(camFollow) cam.azimuth = (float)(atan2(-cos(s.psi), -sin(s.psi)) * dosim::R2D) + camOffset;
+        if(camFollow) cam.azimuth = (float)(atan2(-cos(st.yaw), -sin(st.yaw)) * 180 / M_PI) + camOffset;
         else cam.azimuth = 40 + camOffset;
 
         ImDrawList* bg = ImGui::GetBackgroundDrawList();
         ImVec2 ds = io.DisplaySize;
         bg->AddRectFilled(ImVec2(0, 0), ds, ui::BG);
         float viewW = ds.x - 380 - 24;
-        ImVec2 center(viewW / 2, ds.y * 0.55f);
+        ImVec2 center(viewW / 2, ds.y * (g_showElevations && droid.isURDF() ? 0.40f : 0.55f));
         float focal = std::min(viewW, ds.y) * 1.1f;
+        float lift = (float)s.groundHeight, h0 = (float)st.modelHeight;
+        if(s.course) { courseScene(courseGeometry, s.seesawAngle, s.coneHit, scene); droid.setScene(&scene, (float)st.x, lift + h0, (float)st.z); }
+        else droid.setScene(nullptr, 0, 0, 0);
         if(droid.isURDF()) {
             // the model's joints from the simulation's own telemetry channels, through the model's bindings --
             // exactly what a transmitter does with the stream
             std::map<std::string, float> channels;
-            TelemetryRegistry& treg = TelemetryRegistry::global();
-            for(uint8_t gi = 0; gi < treg.numGroups(); gi++) {
-                TelemetryGroup* g = treg.groupAt(gi);
-                for(uint8_t ci = 0; ci < g->numChannels(); ci++) channels[g->name() + "." + g->channelAt(ci)->name()] = g->channelAt(ci)->value();
-            }
+            for(int i = 0; i < api.numChannels && i < (int)s.channels.size(); i++) channels[plugin->channelName(i)] = (float)s.channels[i];
             ModelAnimator::Base base;
-            base.valid = true; base.speed = (float)s.xd; base.pitch = (float)s.pitch;
-            base.heading = (float)fmod(fmod(s.psi * dosim::R2D, 360) + 360, 360);
+            base.valid = true; base.speed = (float)st.telSpeed; base.pitch = (float)st.telPitch; base.roll = (float)st.telRoll;
+            base.heading = (float)st.telHeading;
             animator.update(dt, channels, base);
             std::map<std::string, float> joints = animator.joints();
             joints["base_x"] = joints["base_y"] = 0;   // the camera follows: the ground moves under the droid
             // on the course, the world moves down under the droid as it climbs (the camera stays with the droid)
-            float lift = (float)s.groundHeight;
-            if(s.course) { courseScene(courseGeometry, s.seesawAngle, s.coneHit, scene); droid.setScene(&scene, (float)s.wX, lift + (float)s.wheelRadius, (float)s.wZ); }
-            else droid.setScene(nullptr, 0, 0, 0);
-            DroidView::drawGround(bg, center, focal, cam, (float)-s.wheelRadius - lift, animator.positionX(), -animator.positionY(), &s.trail);
-            droid.drawURDF(bg, center, focal, cam, joints, (float)-s.wheelRadius);
+            DroidView::drawGround(bg, center, focal, cam, -h0 - lift, animator.positionX(), -animator.positionY(), &s.trail);
+            droid.drawURDF(bg, center, focal, cam, joints, -h0);
+            if(g_showElevations) {
+                // the distance driven, for the side view's ground ticks (restarts with the simulation)
+                static double travelled = 0, lastT = 0;
+                if(st.t < lastT) travelled = 0;
+                travelled += st.speed * (st.t - lastT);
+                lastT = st.t;
+                float w = std::min(360.0f, (viewW - 36) / 2), h = std::min(w * 0.85f, ds.y * 0.42f);
+                for(int k = 0; k < 2; k++)
+                    drawElevation(bg, droid, ImVec2(12 + k * (w + 12), ds.y - h - 12), ImVec2(w, h), k == 0, joints, -h0, -h0 - lift, (float)travelled);
+            }
         } else {
-        DroidView::Pose pose;
-        pose.yaw = (float)(s.psi * dosim::R2D);
-        pose.bodyTilt = (float)(s.th * dosim::R2D);
-        pose.neckTilt = (float)(s.phi * dosim::R2D);
-        pose.wheelAngle = (float)(s.distL / s.wheelRadius);
-        pose.wheelAngleR = (float)(s.distR / s.wheelRadius);
-        pose.headPitch = (float)s.headPitch; pose.headHeading = (float)s.headHeading; pose.headRoll = (float)s.headRoll;
-        float lift = (float)s.groundHeight;
-        if(s.course) { courseScene(courseGeometry, s.seesawAngle, s.coneHit, scene); droid.setScene(&scene, (float)s.wX, lift + (float)s.wheelRadius, (float)s.wZ); }
-        else droid.setScene(nullptr, 0, 0, 0);
-        DroidView::drawGround(bg, center, focal, cam, (float)-s.wheelRadius - lift, (float)s.wX, (float)s.wZ, &s.trail);
-        droid.draw(bg, center, focal, cam, pose);
+            // the simple D-O (or an unarticulated model), posed from D-O's channels
+            auto ch = [&](const char* n) { return channelValue(*plugin, s, n); };
+            const double R2D = 180 / M_PI;
+            double th = -ch("body.pitch");
+            DroidView::Pose pose;
+            pose.yaw = (float)(st.yaw * R2D);
+            pose.bodyTilt = (float)(th * R2D);
+            pose.neckTilt = (float)((ch("body.neck_rel") - th) * R2D);
+            pose.wheelAngle = (float)ch("drive.wheelL_ang");
+            pose.wheelAngleR = (float)ch("drive.wheelR_ang");
+            pose.headPitch = (float)(-ch("head.pitch_goal") * R2D); pose.headHeading = (float)(ch("head.heading_goal") * R2D);
+            pose.headRoll = (float)(ch("head.roll_goal") * R2D);
+            DroidView::drawGround(bg, center, focal, cam, -h0 - lift, (float)st.x, (float)st.z, &s.trail);
+            droid.draw(bg, center, focal, cam, pose);
         }
         if(s.paused) bg->AddText(ImVec2(24, 20), ui::ACCENT, "Paused (Space)");
         else if(s.timeScale != 1) { char b[40]; snprintf(b, sizeof b, "Slow motion: %.2gx", s.timeScale); bg->AddText(ImVec2(24, 20), ui::ACCENT, b); }

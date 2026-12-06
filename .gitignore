@@ -1,2 +1,5 @@
 build/
 bbr_simulator
+droids/
+bbr_simrun
+*.dSYM/

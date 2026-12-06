@@ -14,7 +14,7 @@
 #include <cmath>
 #include <deque>
 #include <string>
-#include "Course.h"
+#include "Terrain.h"
 
 namespace dosim {
 
@@ -133,7 +133,7 @@ public:
 
     Params p;
     Input input;
-    const Course* terrain = nullptr;   //!< obstacle course, or nullptr for flat ground
+    const simcore::Terrain* terrain = nullptr;   //!< the ground (e.g. the obstacle course), or nullptr: flat
     double betaP = 0;                  //!< slope along the heading at the contact point (rad, + = rising ahead)
 
     // State (see the header comment)

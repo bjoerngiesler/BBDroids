@@ -1,48 +1,89 @@
 # BBRemotes Simulator
 
-A simulated D-O that remotes and Monaco Deck pair with like with the real droid. It is a Monaco receiver with D-O's inputs, default mixes and parameters (as NewDODroid), driving its own physics model of D-O and a replica of the firmware's control loop, drawn with Monaco Deck's 3D view.
+Simulated droids that remotes and Monaco Deck pair with like with the real ones. Each is a Monaco receiver with the droid's inputs, default mixes and parameters, driving a physics model of the droid and a replica of its firmware's control loop, drawn with Monaco Deck's 3D view, plus side and front cutaway views of the model (V toggles them; BB-8's counterweight swinging inside the ball, for example). The droids are plugins: **D-O** and **BB-8** so far.
 
-The simulation runs on its own thread in real time (1 ms physics steps, firmware at 100 Hz), independent of the drawing.
+The simulator is meant for tuning first: controller gains in simulation, and fitting the simulation to the real droid (sim2real). Driving it with a remote is how you check the result. So the droid simulations run without a window as well: the batch runner and tuning tools load the same plugins and run them as fast as the CPU allows (see [Batch runs and tuning](#batch-runs-and-tuning)).
+
+In the window, the simulation runs on its own thread in real time (1 ms physics steps, firmware at 100 Hz), independent of the drawing.
 
 ```
 make                      # needs SDL3: brew install sdl3 / dnf install SDL3-devel
-./bbr_simulator           # remotes on Wi-Fi (UDP on the LAN)
+./bbr_simulator           # D-O; remotes on Wi-Fi (UDP on the LAN)
+./bbr_simulator --droid bb8
 ./bbr_simulator --ble     # remotes or a handheld on Bluetooth LE
 ./bbr_simulator --sat /dev/cu.usbmodem2101 --sat-bridge xbee --sat-channel 26   # through a Monaco remote as the bridge
 ./bbr_simulator --help    # all options (e.g. --tab droid opens the parameters)
 ```
 
-Then search for **"DOSim"** from a remote or Monaco Deck and pair. The pairing and the mixes a remote sets are kept, per transport, in the app's settings folder (`--data-dir` for another one).
+Then search for **"DOSim"** (or **"BB8Sim"**) from a remote or Monaco Deck and pair. The pairing and the mixes a remote sets are kept, per droid name and transport, in the app's settings folder (`--data-dir` for another one).
 
-- **Driving:** while a remote sends, it drives (the panel says "Remote drives" with the packet rate); otherwise the keyboard: W/S drive, A/D turn, Q/E neck lean. Space pauses, R resets.
-- **Panel:** drive on/off, drive mode (velocity, position, auto position), slow motion, camera follow; the droid's state (mode, speeds, pitch, neck servo, PWM, yaw rate, lateral acceleration) and a plot of the speed over the last 10 s.
-- **Telemetry:** speed, pitch, heading and drive mode go back to the remote at 25 Hz, as from the droid.
+- **Driving:** while a remote sends, it drives (the panel says "Remote drives" with the packet rate); otherwise the keyboard: W/S drive, A/D turn (D-O) or lean (BB-8), Q/E neck lean (D-O). Space pauses, R resets.
+- **Panel:** drive on/off, drive mode (velocity, position, auto position), slow motion, camera follow, the obstacle course; the droid's state and a plot of the speed over the last 10 s.
+- **Telemetry:** speed, pitch, roll, heading and drive mode go back to the remote at 25 Hz, as from the droid.
 - **Mappings:** Monaco Deck's Mappings tab (or a remote's mix editing) works on the simulator's mixes like on the droid's.
-- **Droid parameters** (tab of the same name): the D-O firmware's parameters (NewDODroid's DOParams) -- speeds, controller gains, head animation (`fa_*`) -- in groups `drive`, `pid`, `head` and `fa`. A configurator sees and changes them over Monaco as on the droid (Monaco Deck's Parameters tab), and "Save on droid" keeps them (`params_<group>.par`). Names as in the firmware; the five longer than the registry's 17 characters are shortened (`heading_range`, `heading_offset`, `fa_head_pitch_sp`, `fa_heading_turn`, `fa_anneal_time` -- see their help texts), a proposal for when NewDODroid moves to the registry. Parameters the simulation doesn't model (servo offsets and ranges, aerials) are there too, greyed out, so the list matches the droid.
-- **Physics** (tab): masses, inertias, friction, motor and servo figures, sensor signs and a few firmware constants. Private to the simulator: not visible over Monaco. "Save" keeps them in `physics.txt`.
-- **Telemetry:** besides base telemetry, 26 extended telemetry channels (groups `base`, `body`, `drive`, `head`, `ctrl`; ROS REP-103: x forward, y left, z up, radians, metres) that a configurator queries and subscribes to -- Monaco Deck's Telemetry tab shows them. The simulator says it's a D-O type droid with the model `DO`.
-- **Model:** the URDF model `DO` (`apps/models/DO`, a mock D-O of solid shapes), animated from the simulator's own telemetry channels through the model's bindings -- the same way Monaco Deck animates it from the stream. `--urdf <file>` loads another URDF model, `--simple-model` the older built-in shapes, `--model <file>` an OBJ or STL file (unarticulated).
+- **Droid parameters** (tab of the same name): the firmware's parameters -- speeds, controller gains, head animation. A configurator sees and changes them over Monaco as on the droid (Monaco Deck's Parameters tab), and "Save on droid" keeps them (`params_<droid>_<group>.par`). Names as in the firmware; those longer than the registry's 17 characters are shortened (their help texts give the firmware's names), a proposal for when the firmware moves to the registry. Parameters the simulation doesn't model (servo offsets, aerials, servo directions) are there too, greyed out, so the list matches the droid.
+- **Physics** (tab): masses, inertias, friction, motor and servo figures, sensor signs and a few firmware constants -- for BB-8 also the browser simulation's experiments that aren't in the firmware. Private to the simulator: not visible over Monaco. "Save" keeps them in `physics_<droid>.txt`.
+- **Extended telemetry:** the droid's channels (ROS REP-103: x forward, y left, z up, radians, metres) that a configurator queries and subscribes to -- Monaco Deck's Telemetry tab shows them. `bbr_simrun <droid> --list` lists them.
+- **Model:** the droid's URDF model (`apps/models/DO`, `apps/models/BB8`), animated from the simulator's own telemetry channels through the model's bindings -- the same way Monaco Deck animates it from the stream. `--urdf <file>` loads another URDF model, `--model <file>` an OBJ or STL file (unarticulated), and for D-O `--simple-model` the older built-in shapes.
+
+### D-O
+
+As NewDODroid: inputs, default mixes and parameters (DOParams) in groups `drive`, `pid`, `head` and `fa`, 26 extended telemetry channels (groups `base`, `body`, `drive`, `head`, `ctrl`). It says it's a D-O type droid with the model `DO`.
+
+### BB-8
+
+As BB8Droid (BB8Config.h), with the firmware's defaults -- where the browser simulation proposes other values (`drive_accel_max` 1800, `drive_decel_max` 4500, `roll_shaper_t` 2.0), the help texts say so. Parameters in groups `drive`, `roll`, `dome` and `fa`. BB8Droid doesn't use BBRemotes yet: the inputs are those the BB-8 browser simulation reads from a remote (SimBridge's names and default mixes): `vel` drives, `turn` leans the body (which turns it while driving), `headP` / `headR` tilt the dome (unscaled, +-1 = +-180 servo degrees, as in the firmware; the dome follows the remote while it sends and returns to the front when it stops), `headH` turns the dome (only drawn). 24 extended telemetry channels (groups `base`, `body`, `drive`, `dome`, `ctrl`), among them the roll servo's load and the dome magnets' shear in % of their hold. It says it's a BB-8 type droid with the model `BB8`.
+
+## Droids as plugins
+
+A droid is a shared library in `droids/` (`do.dylib`, `bb8.dylib`; `.so` on Linux) with a plain C interface, [`include/BBSimPlugin.h`](include/BBSimPlugin.h). It declares the droid's inputs with their default mixes, its parameters (firmware, physics, simulator controls), its telemetry channels, the panel's readouts and plot, and functions to create, reset, step and read a simulation. An instance is self-contained -- no globals, no clock, no threads -- so it is deterministic and as many can run side by side as there are cores.
+
+The simulator itself knows no droid: Monaco, the transports, the 3D view, the obstacle course and the keyboard are its part, the rest comes from the plugin. A new droid is a new plugin: its simulation, plus a table of inputs, parameters and channels (see `plugins/do/DOPlugin.cpp` and `plugins/bb8/BB8Plugin.cpp`; `core/PluginSupport.h` has helpers). `--droid <file>` loads one from anywhere.
+
+Because the interface is plain C, other languages can load the plugins directly, e.g. Python with `ctypes`, for an optimizer such as scipy or CMA-ES.
+
+## Batch runs and tuning
+
+`bbr_simrun` runs a plugin without window, remote or real time: scripted inputs in, channels out as CSV.
+
+```
+./bbr_simrun bb8 --list                                    # inputs, parameters (defaults, ranges), channels
+./bbr_simrun bb8 --inputs drive.csv --set roll_kd=0.5 --channels base.speed,base.roll,body.roll_load -o run.csv
+./bbr_simrun do --params physics_do.txt --inputs drive.csv --course
+```
+
+The inputs file has a header `t,<input>,...` (and optionally `drive` with 0/1) and one row per change, with the values the remote's mixes give. That is also the format for replaying what a remote sent to the real droid, to compare the simulation with its recorded telemetry -- the channels have the droid's names.
+
+`build/bb8_robustness` is BB8Droid's roll stability sweep (BBDroids `Arduino/BB8Droid/sim/README.md`, section 3.7) on the plugin: 594 runs per parameter set over speeds, mass variants and disturbances, on all cores -- about 3 s, where the browser version takes about 40 s. Its source (`tools/bb8_robustness.cpp`) is an example of tuning code against the plugin interface.
 
 ## The simulation
 
-The simulator doesn't use a physics engine such as MuJoCo, Bullet or ODE. Its core (`src/DOSim.cpp`, about 250 lines) is a model made for D-O: the equations of motion of a two-wheeled self-balancing droid, derived by hand and written out directly.
+The simulator doesn't use a physics engine such as MuJoCo, Bullet or ODE. The droids' cores are models made for them, with the equations of motion derived by hand and written out directly. D-O's (`plugins/do/DOSim.cpp`, about 250 lines) is that of a two-wheeled self-balancing droid:
 
-- **Pitch:** a planar model with 3 degrees of freedom: the wheel's position (rolling without slip), the chassis as a pendulum below the axle, and the neck with the head above it. The equations of motion are solved in closed form and integrated with RK4 at 1 ms.
+- **Pitch:** a planar model with 3 degrees of freedom: the wheel's position (rolling without slip), the chassis as a pendulum below the axle, and the neck with the head above it and the optional counterweight below. The Physics tab takes head and counterweight as a builder can weigh and measure them (section "Head and counterweight": head mass, its m*d above the axle and inertia; counterweight mass and distance below the axle, mass 0 for droids without one); the simulation uses their sum. The defaults reproduce the earlier assumption, a balanced head, and are placeholders until measured. Measuring: drive off, sweep the neck slowly and record the IMU pitch -- the pitch per neck angle gives the head's net unbalance relative to the chassis pendulum. The equations of motion are solved in closed form and integrated with RK4 at 1 ms.
 - **Yaw:** one more degree of freedom, from the difference of the wheel torques, against scrub friction.
 - **Actuators:** the drive motors with a linear torque-speed curve (stall torque, no-load speed, PWM deadband); the neck servo as a position controller limited by its torque-speed curve; the head servos (pitch, heading, roll) follow their goals with a bandwidth and a speed limit.
 - **Ground:** rolling resistance with a viscous and a constant part (floors: smooth, office carpet, living-room carpet; Physics tab), and the slope along the droid's heading at the wheel's contact point.
-- **Obstacle course** (`src/Course.cpp`; Drive tab, or `--course`): slalom, ramps at 5 / 10 / 12.5 / 15 % and a seesaw that tips under the droid's weight.
+- **Obstacle course** (`core/Course.cpp`; Drive tab, or `--course`): slalom, ramps at 5 / 10 / 12.5 / 15 % and a seesaw that tips under the droid's weight.
 - **Firmware:** DODroid's control loop as on the droid: balancing, wheel speed PIDs, auto position, head animation, with LibBB's PID controller and filters and quantized encoders.
 
-Masses and geometry come from the CAD (JamesB D-OEvo V3) where possible; inertias and friction are estimates (see `src/DOSim.h` and the Physics tab). They are the parameters that sim2real is meant to fit.
+Masses and geometry come from the CAD (JamesB D-OEvo V3) where possible; inertias and friction are estimates (see `plugins/do/DOSim.h` and the Physics tab). They are the parameters that sim2real is meant to fit.
+
+BB-8's (`plugins/bb8/BB8Sim.cpp`) is a port of the BB-8 browser simulation's core (BBDroids `Arduino/BB8Droid/sim/sim.js`, whose README explains the model and the findings from it):
+
+- **Pitch and roll:** two planar models with 3 degrees of freedom each: the sphere's position (rolling without slip), the pendulum below the sphere's centre, the head above it. Integrated with RK4 at 1 ms.
+- **Cornering:** the yaw rate from the axle's lean, the centrifugal force in the roll plane.
+- **Actuators:** the drive motor with a linear torque-speed curve; the roll and dome servos as Dynamixel profiles (velocity and acceleration limits) plus a position loop limited by the torque-speed curve. The shear the dome's magnets must hold.
+- **Ground:** rolling resistance (floors as for D-O, with values for the sphere), a global incline, and the obstacle course's slope at the contact point, in both planes.
+- **Firmware:** BB8Droid's control loop: balancing, drive speed PID, roll controller with feedforward, speed-scheduled damping, I bleed and input shaper, auto position, dome compensation and animation.
 
 ### Compared with a general physics engine (MuJoCo)
 
 What the model leaves out:
 
-- **It is D-O only.** The droid is in the equations, not in a model file: another droid (BB-8, R2-D2) needs its own equations. The URDF model is only drawn; the physics doesn't read masses or geometry from it, so the two can drift apart.
+- **Each droid is its own model.** The droid is in the equations, not in a model file: another droid (R2-D2, say) needs its own equations, in its own plugin. The URDF model is only drawn; the physics doesn't read masses or geometry from it, so the two can drift apart.
 - **No contacts.** The wheel is always on the ground and never slips: no wheelspin when accelerating hard or on a steep ramp, no lifting off, no collisions with obstacles, walls or the floor. Tipping over sideways is computed as a limit (lateral acceleration against track width and centre of gravity), not simulated.
-- **Pitch and yaw are separate.** There is no roll, turning doesn't feed back into balancing, and only the slope along the heading counts: the sideways slope is ignored.
+- **The planes are separate.** D-O has no roll, turning doesn't feed back into balancing, and only the slope along the heading counts; BB-8's pitch and roll planes are decoupled, coupled only through cornering.
 - **One-way effects:** the head servos move the drawing but not the droid's centre of gravity, and don't push back on the body; the droid tips the seesaw, but the seesaw only acts on the droid through its slope.
 - **Fixed-step explicit integration**, which is fine for this smooth model; stiff contacts, as in a general engine, would need an implicit integrator and a constraint solver, as MuJoCo has.
 
@@ -52,6 +93,10 @@ What it does better:
 - **Fast and deterministic**, with no dependencies, and the same results on every machine (`make check` relies on that).
 - **The firmware is in the loop:** the droid's own control code, timing and quantization, not an idealised controller.
 
-For droids with more complicated contact, such as BB-8 (a ball with a drive inside) or R2-D2 (three legs, casters), a general engine like MuJoCo would pay off: the firmware replica and the Monaco side could stay, with the physics underneath swapped.
+For droids with more complicated contact, such as R2-D2 (three legs, casters), or to go beyond BB-8's decoupled planes, a general engine like MuJoCo would pay off: as a plugin, with the firmware replica and the Monaco side as they are.
 
-`make check` runs scripted inputs through the simulation and compares them with recorded runs (`test/expected.csv` on flat ground, `test/expected_course.csv` straight over the obstacle course), then lets Monaco Deck (headless) pair with and drive the simulator (headless) over loopback.
+## Checks
+
+`make check` runs scripted inputs through the droids' cores and compares them with what the browser simulations' cores (copies in `reference/`) give for the same inputs: D-O on flat ground and over the obstacle course (`test/expected.csv`, `test/expected_course.csv`), BB-8 on flat ground, in auto position with the input shaper, the shear limiter and an incline, and over the obstacle course (`test/expected_bb8*.csv`), and BB-8's robustness sweep line for line (`test/expected_bb8_robustness.txt`). It checks the plugins' parameter names, then lets Monaco Deck (headless) pair with and drive the simulator (headless) over loopback, as D-O and as BB-8. `make reference` regenerates the expected files from `reference/*.js` (with jsc on macOS, or node).
+
+These checks show that the C++ ports compute what the browser simulations compute. They don't show that either matches the firmware: both replicate its control loops. The next step for that is compiling the firmware's own controller code into the plugins.

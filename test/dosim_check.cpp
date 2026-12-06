@@ -3,7 +3,8 @@
 //   dosim_check [expected.csv]        exit code 0 if all values match within tolerance
 //   dosim_check --print               prints the C++ results in the same CSV format
 //   dosim_check --course expected_course.csv   25 s straight ahead over the obstacle course (slopes, seesaw)
-#include "../src/DOSim.h"
+#include "DOSim.h"
+#include "Course.h"
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -35,7 +36,7 @@ int main(int argc, char** argv) {
     const int N = withCourse ? 250 : 100;
     std::vector<std::vector<double>> rows;
     dosim::DOSim sim;
-    dosim::Course course;
+    simcore::Course course;
     if(withCourse) sim.terrain = &course;
     int step = 0;
     for(int i = 0; i <= N; i++) {

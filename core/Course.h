@@ -6,11 +6,12 @@
 // heightAt / gradientAt give the surface; the physics uses the gradient at the droid's contact point.
 #pragma once
 
+#include "Terrain.h"
 #include <vector>
 
-namespace dosim {
+namespace simcore {
 
-class Course {
+class Course: public Terrain {
 public:
     struct Cone { double x, z, r, h; bool hit; };
     struct Ramp { double x0, L, P, rise, slope; };
@@ -19,7 +20,7 @@ public:
     Course();
     double heightAt(double x, double z) const;
     //! Rise per run in x and z, limited to +-50 % so falling off an edge stays bounded
-    void gradientAt(double x, double z, double& gx, double& gz) const;
+    void gradientAt(double x, double z, double& gx, double& gz) const override;
     //! Seesaw dynamics: the droid's contact point and mass
     void update(double dt, double x, double z, double mass);
     //! Marks cones the droid touches (radius r around its contact point); returns how many were newly hit
@@ -40,4 +41,4 @@ private:
     double plankH(double x) const;
 };
 
-} // namespace dosim
+} // namespace simcore

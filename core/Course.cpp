@@ -2,7 +2,7 @@
 #include <algorithm>
 #include <cmath>
 
-namespace dosim {
+namespace simcore {
 
 static const double G = 9.81;
 
@@ -85,4 +85,4 @@ int Course::conesHit() const {
     return n;
 }
 
-} // namespace dosim
+} // namespace simcore
