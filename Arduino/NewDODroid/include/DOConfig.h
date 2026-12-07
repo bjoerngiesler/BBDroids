@@ -70,9 +70,6 @@ struct DOParams {
     float faHeadAnnealDelay  = .3;     // Delay before we anneal the head position if button is released
 
     bool autoPosControl      = true;
-
-    bb::HWAddress leftRemoteAddress = {0,0};
-    bb::HWAddress rightRemoteAddress = {0,0};
 };
 
 // Battery constants

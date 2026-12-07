@@ -15,10 +15,6 @@ class DODroid: public Subsystem {
 public:
   static DODroid droid;
   static DOParams params_;
-  static bb::ConfigStorage::HANDLE paramsHandle_;
-  // The remote protocol's stored state (pairing, mixes, channel), saved by BBRemotes whenever it changes.
-  static bb::ConfigStorage::HANDLE remoteStateHandle_;
-  static bb::rmt::StorageBlock remoteState_;
 
   enum MotorStatus { // FIXME this probably needs to go somewhere else, closer to DCMotor or EncoderMotor?
     MOTOR_UNTESTED         = 0,
@@ -62,6 +58,10 @@ public:
   virtual Result sendTelemetry();
 
   void setControlParameters();
+  // Parameters in BBRemotes' ParameterRegistry (Monaco Deck, the remotes, the console's params / param commands)
+  void registerParameters();
+  //! Controllers and servos from params_, after a change
+  void applyParameters();
 
   // Extended telemetry (DODroidTelemetry.cpp): channels named as the D-O model's bindings (BBRemotes
   // apps/models/DO/model.urdf) and the Simulator's, so the Transmitter animates the model from them.
@@ -85,7 +85,6 @@ public:
   void switchDrive(DriveMode mode);
 
   virtual Result handleConsoleCommand(const std::vector<String>& words, ConsoleStream *stream);
-  virtual Result setParameterValue(const String& name, const String& stringVal);
 
   Result selfTest(ConsoleStream *stream = NULL);
   Result servoTest(ConsoleStream *stream = NULL);

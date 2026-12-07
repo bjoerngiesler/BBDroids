@@ -35,7 +35,6 @@ void SERCOM3_Handler() {
 }
 
 void initializeSubsystems() {
-  ConfigStorage::storage.initialize();
   Runloop::runloop.initialize();
   //WifiServer::server.initialize(WIFI_SSID, WIFI_WPA_KEY, WIFI_AP_MODE, DEFAULT_UDP_PORT, DEFAULT_TCP_PORT);
   //WifiServer::server.setOTANameAndPassword("D-O", "OTA");

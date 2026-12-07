@@ -8,14 +8,12 @@
 #include "../resources/systemsounds.h"
 
 #include "DOHeadInterface.h"
+#include "DOStorage.h"
 
 #include <MCS/BBRMPacket.h>
 
 DODroid DODroid::droid;
 DOParams DODroid::params_;
-bb::ConfigStorage::HANDLE DODroid::paramsHandle_;
-bb::ConfigStorage::HANDLE DODroid::remoteStateHandle_;
-bb::rmt::StorageBlock DODroid::remoteState_;
 static head::Parameters headParameters_;
 static int eyesOffset_ = 0;
 
@@ -91,7 +89,10 @@ DODroid::DODroid():
 "\tsafety {on|off}\tSwitch safety functions on/off\n"\
 "\tdrive {off|pos|vel}\tSwitch drive system to off, position control, or velocity control\n"\
 "\tplay_sound [<folder>] <num>\tPlay sound\n"\
-"\tset_aerials A1 [A2 A3]\tMove aerials. A1, A2, A3: Angle between 0 and 180\n";
+"\tset_aerials A1 [A2 A3]\tMove aerials. A1, A2, A3: Angle between 0 and 180\n"\
+"\tparams\t\tList parameters (groups and values)\n"\
+"\tparam <group> <name> <value>\tSet a parameter\n"\
+"\tsave_params\tSave all parameters to flash\n";
   started_ = false;
 
   operationStatus_ = RES_SUBSYS_NOT_STARTED;
@@ -104,69 +105,21 @@ DODroid::DODroid():
 }
 
 Result DODroid::initialize(Uart* remoteUart) {
-  addParameter("neck_range", "Neck servo movement range", params_.neckRange, -INT_MAX, INT_MAX);
-  addParameter("neck_offset", "Neck servo offset", params_.neckOffset, -INT_MAX, INT_MAX);
-  addParameter("head_roll_range", "Head roll servo movement range", params_.headRollRange, -INT_MAX, INT_MAX);
-  addParameter("head_roll_offset", "Head roll servo servo offset", params_.headRollOffset, -INT_MAX, INT_MAX);
-  addParameter("head_pitch_range", "Head pitch servo movement range", params_.headPitchRange, -INT_MAX, INT_MAX);
-  addParameter("head_pitch_offset", "Head pitch servo offset", params_.headPitchOffset, -INT_MAX, INT_MAX);
-  addParameter("head_heading_range", "Head heading servo movement range", params_.headHeadingRange, -INT_MAX, INT_MAX);
-  addParameter("head_heading_offset", "Head heading servo servo offset", params_.headHeadingOffset, -INT_MAX, INT_MAX);
-
-  addParameter("mot_deadband", "Deadband for drive motors", params_.motorDeadband, 0, 255);
-
-  addParameter("wheel_kp", "Proportional constant for wheel speed PID controller", params_.wheelKp, -INT_MAX, INT_MAX);
-  addParameter("wheel_ki", "Integrative constant for wheel speed PID controller", params_.wheelKi, -INT_MAX, INT_MAX);
-  addParameter("wheel_kd", "Derivative constant for wheel speed PID controller", params_.wheelKd, -INT_MAX, INT_MAX);
-
-  addParameter("bal_kp", "Proportional constant for balance PID controller", params_.balKp, -INT_MAX, INT_MAX);
-  addParameter("bal_ki", "Integrative constant for balance PID controller", params_.balKi, -INT_MAX, INT_MAX);
-  addParameter("bal_kd", "Derivative constant for balance PID controller", params_.balKd, -INT_MAX, INT_MAX);
-
-  addParameter("auto_pos_kp", "Proportional constant for position PID controller", params_.autoPosKp, -INT_MAX, INT_MAX);
-  addParameter("auto_pos_ki", "Integrative constant for position PID controller", params_.autoPosKi, -INT_MAX, INT_MAX);
-  addParameter("auto_pos_kd", "Derivative constant for position PID controller", params_.autoPosKd, -INT_MAX, INT_MAX);
-
-  addParameter("pos_kp", "Proportional constant for position PID controller", params_.posKp, -INT_MAX, INT_MAX);
-  addParameter("pos_ki", "Integrative constant for position PID controller", params_.posKi, -INT_MAX, INT_MAX);
-  addParameter("pos_kd", "Derivative constant for position PID controller", params_.posKd, -INT_MAX, INT_MAX);
-
-  addParameter("accel", "Acceleration in mm/s^2", params_.accel, -INT_MAX, INT_MAX);
-  addParameter("max_speed", "Maximum speed (only honored in speed control mode)", params_.maxSpeed, 0, INT_MAX);
-  addParameter("speed_axis_gain", "Gain for controller speed axis", params_.speedAxisGain, -INT_MAX, INT_MAX);
-  addParameter("rot_axis_gain", "Gain for controller rot axis", params_.rotAxisGain, -INT_MAX, INT_MAX);
-
-  addParameter("lean_head_to_body", "Lean multiplier to counter head motion with body motion", params_.leanHeadToBody, -INT_MAX, INT_MAX);
-
-  addParameter("aerial_offset", "Offset for aerials", params_.aerialOffset, -INT_MAX, INT_MAX);
-  addParameter("aerial_anim", "Animation angle for aerials", params_.aerialAnim, -INT_MAX, INT_MAX);
-
-  addParameter("fa_neck_imu_pitch", "Free Anim - neck on IMU pitch", params_.faNeckIMUPitch, -INT_MAX, INT_MAX);
-  addParameter("fa_neck_imu_accel", "Free Anim - neck on IMU accel", params_.faNeckIMUAccel, -INT_MAX, INT_MAX);
-  addParameter("fa_neck_sp_accel", "Free Anim - neck on accel setpoint", params_.faNeckSPAccel, -INT_MAX, INT_MAX);
-  addParameter("fa_neck_speed", "Free Anim - neck on wheel speed", params_.faNeckSpeed, -INT_MAX, INT_MAX);
-  addParameter("fa_neck_speed_sp", "Free Anim - neck on wheel speed setpoint", params_.faNeckSpeedSP, -INT_MAX, INT_MAX);
-  addParameter("fa_head_pitch_speed_sp", "Free Anim - head pitch on wheel speed setpoint", params_.faHeadPitchSpeedSP, -INT_MAX, INT_MAX);
-  addParameter("fa_head_roll_turn", "Free Anim: Head roll on turn speed", params_.faHeadRollTurn, -INT_MAX, INT_MAX);
-  addParameter("fa_head_heading_turn", "Free Anim: Head heading on turn speed", params_.faHeadHeadingTurn, -INT_MAX, INT_MAX);
-  addParameter("fa_aerial_speed", "Free Anim: Aerial position on wheel speed setpoint", params_.faAerialSpeedSP, -INT_MAX, INT_MAX);
-  addParameter("fa_head_anneal_time", "Free Anim: Head anneal time", params_.faHeadAnnealTime, -INT_MAX, INT_MAX);
-
-  addParameter("auto_pos_control", "Automatically switch to position control", params_.autoPosControl);
+  registerParameters();
 
   configureTimers();
   leftMotor_.setCustomAnalogWrite(&customAnalogWrite);
   rightMotor_.setCustomAnalogWrite(&customAnalogWrite);
 
-  paramsHandle_ = ConfigStorage::storage.reserveBlock("d-o", sizeof(params_), (uint8_t*)&params_);
-  if(ConfigStorage::storage.blockIsValid(paramsHandle_)) {
-    LOG(LOG_INFO, "Storage block 0x%x is valid.\n", paramsHandle_);
-    ConfigStorage::storage.readBlock(paramsHandle_);
-    LOG(LOG_INFO, "Left Address: 0x%lx:%lx\n", params_.leftRemoteAddress.addrHi, params_.leftRemoteAddress.addrLo);
-  } else {
-    LOG(LOG_INFO, "Remote: Storage block 0x%x is invalid, using initialized parameters.\n", paramsHandle_);
-    ConfigStorage::storage.writeBlock(paramsHandle_);
-  }
+  // Parameters: served to Monaco Deck and the remotes by BBRemotes, saved on their "save" (or the console's
+  // save_params) to flash. Loaded before the controllers are set up from them (start(), setControlParameters()).
+  dostorage::begin();
+  bb::rmt::ParameterRegistry& registry = bb::rmt::ParameterRegistry::global();
+  registry.setStorageFunctions(dostorage::readParams, dostorage::writeParams);
+  registry.load();
+  registry.setChangeCallback([this](bb::rmt::ParameterGroup&, bb::rmt::Parameter&, bb::rmt::Parameter::Source) {
+    applyParameters();
+  });
 
   lSpeedController_.setAutoUpdate(false);
   rSpeedController_.setAutoUpdate(false);
@@ -235,25 +188,8 @@ Result DODroid::initialize(Uart* remoteUart) {
   // Pairing, mixes (also those changed from a remote) and the channel survive restarts; BBRemotes saves them
   // by itself whenever they change. Uploading new firmware erases the MKR's flash, so pair the remotes again
   // once after that.
-  remoteStateHandle_ = ConfigStorage::storage.reserveBlock("bbremotes", sizeof(remoteState_), (uint8_t*)&remoteState_);
-  if(remoteStateHandle_ == 0) {
-    LOG(LOG_ERROR, "No storage left for pairing and mixes (%d bytes) -- remotes must be paired after every restart\n", sizeof(remoteState_));
-  } else {
-    protocol_.setStorageFunctions(
-      [](void* data, size_t size) {
-        if(size != sizeof(remoteState_) || !ConfigStorage::storage.blockIsValid(remoteStateHandle_) ||
-           ConfigStorage::storage.readBlock(remoteStateHandle_) != RES_OK) return false;
-        memcpy(data, &remoteState_, size);
-        return true;
-      },
-      [](const void* data, size_t size) {
-        if(size != sizeof(remoteState_)) return false;
-        memcpy(&remoteState_, data, size);
-        if(ConfigStorage::storage.writeBlock(remoteStateHandle_) != RES_OK) return false;
-        return ConfigStorage::storage.commit() == RES_OK;
-      });
-    protocol_.restore();
-  }
+  protocol_.setStorageFunctions(dostorage::readRemoteState, dostorage::writeRemoteState);
+  protocol_.restore();
 
   return Subsystem::initialize();
 }
@@ -354,6 +290,7 @@ void DODroid::setControlParameters() {
 
 Result DODroid::step() {
   protocol_.step();
+  dostorage::step();
 
   unsigned long seqnum = Runloop::runloop.getSequenceNumber();
   static unsigned long lastSDCardCheck = millis();
@@ -769,7 +706,26 @@ void DODroid::printExtendedStatus(ConsoleStream *stream) {
 Result DODroid::handleConsoleCommand(const std::vector<String>& words, ConsoleStream *stream) {
   if(words.size() == 0) return RES_CMD_UNKNOWN_COMMAND;
 
-  if(words[0] == "selftest") {
+  if(words[0] == "params") {
+    if(words.size() != 1) return RES_CMD_INVALID_ARGUMENT_COUNT;
+    stream->printf("%s", bb::rmt::ParameterRegistry::global().toString().c_str());
+    return RES_OK;
+  }
+
+  else if(words[0] == "param") {
+    if(words.size() != 4) return RES_CMD_INVALID_ARGUMENT_COUNT;
+    bb::rmt::Parameter* p = bb::rmt::ParameterRegistry::global().find(words[1].c_str(), words[2].c_str());
+    if(p == nullptr) return RES_PARAM_NO_SUCH_PARAMETER;
+    if(!p->setFromString(words[3].c_str())) return RES_CMD_INVALID_ARGUMENT;
+    return RES_OK;
+  }
+
+  else if(words[0] == "save_params") {
+    if(words.size() != 1) return RES_CMD_INVALID_ARGUMENT_COUNT;
+    return bb::rmt::ParameterRegistry::global().save() ? RES_OK : RES_CMD_FAILURE;
+  }
+
+  else if(words[0] == "selftest") {
     if(words.size() != 1) return RES_CMD_INVALID_ARGUMENT_COUNT;
     Runloop::runloop.excuseOverrun();
     return selfTest(stream);
@@ -829,10 +785,64 @@ Result DODroid::handleConsoleCommand(const std::vector<String>& words, ConsoleSt
   return bb::Subsystem::handleConsoleCommand(words, stream);
 }
 
-Result DODroid::setParameterValue(const String& name, const String& stringVal) {
-  Result retval = Subsystem::setParameterValue(name, stringVal);
-  if(retval != RES_OK) return retval;
+void DODroid::registerParameters() {
+  using bb::rmt::ParameterGroup;
+  using bb::rmt::ParameterRegistry;
 
+  ParameterGroup& servos = ParameterRegistry::global().group("Servos");
+  servos.add("neck_range", params_.neckRange).help("Neck servo movement range, degrees");
+  servos.add("neck_offset", params_.neckOffset).help("Neck servo offset, degrees");
+  servos.add("roll_range", params_.headRollRange).help("Head roll servo movement range, degrees");
+  servos.add("roll_offset", params_.headRollOffset).help("Head roll servo offset, degrees");
+  servos.add("pitch_range", params_.headPitchRange).help("Head pitch servo movement range, degrees");
+  servos.add("pitch_offset", params_.headPitchOffset).help("Head pitch servo offset, degrees");
+  servos.add("heading_range", params_.headHeadingRange).help("Head heading servo movement range, degrees");
+  servos.add("heading_offset", params_.headHeadingOffset).help("Head heading servo offset, degrees");
+
+  ParameterGroup& drive = ParameterRegistry::global().group("Drive");
+  drive.add("deadband", params_.motorDeadband).range(0, 255).help("Deadband for drive motors");
+  drive.add("wheel_kp", params_.wheelKp).help("Proportional constant for wheel speed PID controller");
+  drive.add("wheel_ki", params_.wheelKi).help("Integrative constant for wheel speed PID controller");
+  drive.add("wheel_kd", params_.wheelKd).help("Derivative constant for wheel speed PID controller");
+  drive.add("accel", params_.accel).help("Acceleration, mm/s^2");
+  drive.add("max_speed", params_.maxSpeed).min(0).help("Maximum speed, mm/s (only honored in speed control mode)");
+  drive.add("speed_axis_gain", params_.speedAxisGain).help("Gain for controller speed axis");
+  drive.add("rot_axis_gain", params_.rotAxisGain).help("Gain for controller rot axis");
+
+  ParameterGroup& balance = ParameterRegistry::global().group("Balance");
+  balance.add("kp", params_.balKp).help("Proportional constant for balance PID controller");
+  balance.add("ki", params_.balKi).help("Integrative constant for balance PID controller");
+  balance.add("kd", params_.balKd).help("Derivative constant for balance PID controller");
+  balance.add("lean_head_to_body", params_.leanHeadToBody).help("Lean multiplier to counter head motion with body motion");
+
+  ParameterGroup& pos = ParameterRegistry::global().group("Position");
+  pos.add("auto_control", params_.autoPosControl).help("Automatically switch to position control");
+  pos.add("auto_kp", params_.autoPosKp).help("Proportional constant for auto position PID controller");
+  pos.add("auto_ki", params_.autoPosKi).help("Integrative constant for auto position PID controller");
+  pos.add("auto_kd", params_.autoPosKd).help("Derivative constant for auto position PID controller");
+  pos.add("kp", params_.posKp).help("Proportional constant for position PID controller");
+  pos.add("ki", params_.posKi).help("Integrative constant for position PID controller");
+  pos.add("kd", params_.posKd).help("Derivative constant for position PID controller");
+
+  ParameterGroup& aerials = ParameterRegistry::global().group("Aerials");
+  aerials.add("offset", params_.aerialOffset).help("Offset for aerials, degrees");
+  aerials.add("anim", params_.aerialAnim).help("Animation angle for aerials, degrees");
+
+  ParameterGroup& fa = ParameterRegistry::global().group("FreeAnim");
+  fa.add("neck_imu_pitch", params_.faNeckIMUPitch).help("Neck on IMU pitch");
+  fa.add("neck_imu_accel", params_.faNeckIMUAccel).help("Neck on IMU acceleration");
+  fa.add("neck_sp_accel", params_.faNeckSPAccel).help("Neck on acceleration setpoint");
+  fa.add("neck_speed", params_.faNeckSpeed).help("Neck on wheel speed");
+  fa.add("neck_speed_sp", params_.faNeckSpeedSP).help("Neck on wheel speed setpoint");
+  fa.add("head_pitch_spd_sp", params_.faHeadPitchSpeedSP).help("Head pitch on wheel speed setpoint");
+  fa.add("head_roll_turn", params_.faHeadRollTurn).help("Head roll on turn speed");
+  fa.add("head_heading_turn", params_.faHeadHeadingTurn).help("Head heading on turn speed");
+  fa.add("aerial_speed", params_.faAerialSpeedSP).help("Aerial position on wheel speed setpoint");
+  fa.add("head_anneal_time", params_.faHeadAnnealTime).help("Time for the head axes to return to 0 after control is released, s");
+  fa.add("head_anneal_delay", params_.faHeadAnnealDelay).help("Delay before the head returns to 0 after the button is released, s");
+}
+
+void DODroid::applyParameters() {
   setControlParameters();
   bb::Servos::servos.setOffset(SERVO_NECK, params_.neckOffset);
   bb::Servos::servos.setOffset(SERVO_HEAD_PITCH, params_.headPitchOffset);
@@ -843,8 +853,6 @@ Result DODroid::setParameterValue(const String& name, const String& stringVal) {
   bb::Servos::servos.setRange(SERVO_HEAD_PITCH, 180-params_.headPitchRange, 180+params_.headPitchRange);
   bb::Servos::servos.setRange(SERVO_HEAD_HEADING, 180-params_.headHeadingRange, 180+params_.headHeadingRange);
   bb::Servos::servos.setRange(SERVO_HEAD_ROLL, 180-params_.headRollRange, 180+params_.headRollRange);
-
-  return RES_OK;
 }
 
 Result DODroid::sendTelemetry() {
