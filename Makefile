@@ -160,8 +160,10 @@ check: all $(BUILD)/dosim_check$(EXE) $(BUILD)/bb8sim_check$(EXE)
 	@./$(BUILD)/bb8sim_check flat test/expected_bb8.csv
 	@./$(BUILD)/bb8sim_check autopos test/expected_bb8_autopos.csv
 	@./$(BUILD)/bb8sim_check course test/expected_bb8_course.csv
-	@./$(BUILD)/bb8_robustness > $(BUILD)/robustness.txt && diff $(BUILD)/robustness.txt test/expected_bb8_robustness.txt > /dev/null \
-	  && echo "bb8 robustness sweep: same as the browser simulation's" || (echo "bb8 robustness sweep FAILED (differs from test/expected_bb8_robustness.txt)"; exit 1)
+	@# (tr: Windows writes CRLF line ends to a redirected stdout)
+	@./$(BUILD)/bb8_robustness | tr -d '\r' > $(BUILD)/robustness.txt && diff $(BUILD)/robustness.txt test/expected_bb8_robustness.txt > $(BUILD)/robustness.diff \
+	  && echo "bb8 robustness sweep: same as the browser simulation's" \
+	  || (echo "bb8 robustness sweep FAILED (differs from test/expected_bb8_robustness.txt):"; cat $(BUILD)/robustness.diff; exit 1)
 	@./bbr_simrun do --list > /dev/null && ./bbr_simrun bb8 --list > /dev/null && echo "plugin parameter names: valid" || (echo "plugin parameter names FAILED (bbr_simrun <droid> --list)"; exit 1)
 	@$(MAKE) -s -C $(TX) MonacoDeck$(EXE)
 	@for droid in do bb8; do \
