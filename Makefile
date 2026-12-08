@@ -4,7 +4,7 @@
 #   make            build MonacoSimulator, the droid plugins (droids/do, droids/bb8) and the batch tools (on macOS
 #                   also "Monaco Simulator.app", the app bundle with icon, plugins and models)
 #   make app        just the app bundle (macOS)
-#   make STATIC=1   release build for Linux: SDL3 and the C++ runtime linked in
+#   make STATIC=1   release build: SDL3 linked in (on Linux also the C++ runtime)
 #   make check      the C++ ports against the browser simulations' cores (test/expected*.csv), and Monaco Deck
 #                   (headless) pairing with and driving the simulator (headless) over loopback, D-O and BB-8
 #   make reference  regenerate test/expected*.csv from reference/*.js (needs jsc on macOS, or node)
@@ -23,7 +23,9 @@ SDL_CFLAGS := $(shell pkg-config --cflags sdl3 2>/dev/null || (test -d /opt/home
 SDL_LIBS   := $(shell pkg-config --libs sdl3 2>/dev/null || (test -d /opt/homebrew/lib && echo -L/opt/homebrew/lib -Wl,-rpath,/opt/homebrew/lib -lSDL3) || echo -lSDL3)
 ifeq ($(STATIC),1)
 SDL_LIBS   := $(shell pkg-config --static --libs sdl3)
+ifneq ($(shell uname),Darwin)
 LDFLAGS    += -static-libstdc++ -static-libgcc
+endif
 endif
 
 # 32-bit draw list indices: the droid model has more vertices than 16 bits can address
