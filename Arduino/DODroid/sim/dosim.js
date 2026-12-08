@@ -200,7 +200,8 @@
         e.speed = (ticks - e.ticks) / dt * mmPerTick; e.ticks = ticks; e.posMM = ticks * mmPerTick;
         e.filt = e.f.filter(e.speed);
       }
-      const pitch = this.pitchDeg(), yawRate = this.psiDot * R2D;
+      // the turn rate as the firmware's IMU gyro reports it (its dh): + = to the left, the opposite of psiDot
+      const pitch = this.pitchDeg(), yawRate = -this.psiDot * R2D;
 
       this.seq++;
       const dt2 = 2 * dt;
