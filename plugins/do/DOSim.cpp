@@ -116,7 +116,9 @@ void DOSim::controlTick(double dt) {
         e.speed = (ticks - e.ticks) / dt * mmPerTick; e.ticks = ticks; e.posMM = ticks * mmPerTick;
         e.filt = e.f.filter(e.speed);
     }
-    double pitch = pitchDeg(), yawRate = psiDot * R2D;
+    // the turn rate as the firmware's IMU gyro reports it (its dh): + = counter-clockwise seen from above, i.e. to the
+    // left -- the opposite of psiDot (+ = to the right)
+    double pitch = pitchDeg(), yawRate = -psiDot * R2D;
 
     seq_++;
     if(seq_ % 2 == 0) stepHead(pitch, yawRate);
@@ -141,6 +143,7 @@ void DOSim::stepDrive(double dt, double pitch) {
     }
 }
 
+// yawRate: degrees per second, + = to the left (the gyro's z axis, as in the firmware's stepHead)
 void DOSim::stepHead(double pitch, double yawRate) {
     double speed = (encL_.filt + encR_.filt) / 2, speedSP = goalVel;
     double accelSP = speedSP - speed; if(speedSP == 0) accelSP = 0;
