@@ -26,7 +26,7 @@ Then search for **"DOSim"** (or **"BB8Sim"**) from a remote or Monaco Deck and p
 - **Droid parameters** (tab of the same name): the firmware's parameters -- speeds, controller gains, head animation. A configurator sees and changes them over Monaco as on the droid (Monaco Deck's Parameters tab), and "Save on droid" keeps them (`params_<droid>_<group>.par`). Names as in the firmware; those longer than the registry's 17 characters are shortened (their help texts give the firmware's names), a proposal for when the firmware moves to the registry. Parameters the simulation doesn't model (servo offsets, aerials, servo directions) are there too, greyed out, so the list matches the droid.
 - **Physics** (tab): masses, inertias, friction, motor and servo figures, sensor signs and a few firmware constants -- for BB-8 also the browser simulation's experiments that aren't in the firmware. Private to the simulator: not visible over Monaco. "Save" keeps them in `physics_<droid>.txt`.
 - **Extended telemetry:** the droid's channels (ROS REP-103: x forward, y left, z up, radians, metres) that a configurator queries and subscribes to -- Monaco Deck's Telemetry tab shows them. `bbr_simrun <droid> --list` lists them.
-- **Model:** the droid's URDF model (`apps/models/DO`, `apps/models/BB8`), animated from the simulator's own telemetry channels through the model's bindings -- the same way Monaco Deck animates it from the stream. `--urdf <file>` loads another URDF model, `--model <file>` an OBJ or STL file (unarticulated), and for D-O `--simple-model` the older built-in shapes.
+- **Model:** the droid's URDF model ([`apps/models/DO`](../models/DO/), [`apps/models/BB8`](../models/BB8/)), animated from the simulator's own telemetry channels through the model's bindings -- the same way Monaco Deck animates it from the stream. `--urdf <file>` loads another URDF model, `--model <file>` an OBJ or STL file (unarticulated), and for D-O `--simple-model` the older built-in shapes.
 
 ### D-O
 
@@ -40,7 +40,7 @@ As BB8Droid (BB8Config.h), with the firmware's defaults -- where the browser sim
 
 A droid is a shared library in `droids/` (`do.dylib`, `bb8.dylib`; `.so` on Linux) with a plain C interface, [`include/BBSimPlugin.h`](include/BBSimPlugin.h). It declares the droid's inputs with their default mixes, its parameters (firmware, physics, simulator controls), its telemetry channels, the panel's readouts and plot, and functions to create, reset, step and read a simulation. An instance is self-contained -- no globals, no clock, no threads -- so it is deterministic and as many can run side by side as there are cores.
 
-The simulator itself knows no droid: Monaco, the transports, the 3D view, the obstacle course and the keyboard are its part, the rest comes from the plugin. A new droid is a new plugin: its simulation, plus a table of inputs, parameters and channels (see `plugins/do/DOPlugin.cpp` and `plugins/bb8/BB8Plugin.cpp`; `core/PluginSupport.h` has helpers). `--droid <file>` loads one from anywhere.
+The simulator itself knows no droid: Monaco, the transports, the 3D view, the obstacle course and the keyboard are its part, the rest comes from the plugin. A new droid is a new plugin: its simulation, plus a table of inputs, parameters and channels (see [`plugins/do/DOPlugin.cpp`](plugins/do/DOPlugin.cpp) and [`plugins/bb8/BB8Plugin.cpp`](plugins/bb8/BB8Plugin.cpp); [`core/PluginSupport.h`](core/PluginSupport.h) has helpers). `--droid <file>` loads one from anywhere.
 
 Because the interface is plain C, other languages can load the plugins directly, e.g. Python with `ctypes`, for an optimizer such as scipy or CMA-ES.
 
@@ -56,22 +56,22 @@ Because the interface is plain C, other languages can load the plugins directly,
 
 The inputs file has a header `t,<input>,...` (and optionally `drive` with 0/1) and one row per change, with the values the remote's mixes give. That is also the format for replaying what a remote sent to the real droid, to compare the simulation with its recorded telemetry -- the channels have the droid's names.
 
-`build/bb8_robustness` is BB8Droid's roll stability sweep (BBDroids `Arduino/BB8Droid/sim/README.md`, section 3.7) on the plugin: 594 runs per parameter set over speeds, mass variants and disturbances, on all cores -- about 3 s, where the browser version takes about 40 s. Its source (`tools/bb8_robustness.cpp`) is an example of tuning code against the plugin interface.
+`build/bb8_robustness` is BB8Droid's roll stability sweep (BBDroids `Arduino/BB8Droid/sim/README.md`, section 3.7) on the plugin: 594 runs per parameter set over speeds, mass variants and disturbances, on all cores -- about 3 s, where the browser version takes about 40 s. Its source ([`tools/bb8_robustness.cpp`](tools/bb8_robustness.cpp)) is an example of tuning code against the plugin interface.
 
 ## The simulation
 
-The simulator doesn't use a physics engine such as MuJoCo, Bullet or ODE. The droids' cores are models made for them, with the equations of motion derived by hand and written out directly. D-O's (`plugins/do/DOSim.cpp`, about 250 lines) is that of a two-wheeled self-balancing droid:
+The simulator doesn't use a physics engine such as MuJoCo, Bullet or ODE. The droids' cores are models made for them, with the equations of motion derived by hand and written out directly. D-O's ([`plugins/do/DOSim.cpp`](plugins/do/DOSim.cpp), about 250 lines) is that of a two-wheeled self-balancing droid:
 
 - **Pitch:** a planar model with 3 degrees of freedom: the wheel's position (rolling without slip), the chassis as a pendulum below the axle, and the neck with the head above it and the optional counterweight below. The Physics tab takes head and counterweight as a builder can weigh and measure them (section "Head and counterweight": head mass, its m*d above the axle and inertia; counterweight mass and distance below the axle, mass 0 for droids without one); the simulation uses their sum. The defaults reproduce the earlier assumption, a balanced head, and are placeholders until measured. Measuring: drive off, sweep the neck slowly and record the IMU pitch -- the pitch per neck angle gives the head's net unbalance relative to the chassis pendulum. The equations of motion are solved in closed form and integrated with RK4 at 1 ms.
 - **Yaw:** one more degree of freedom, from the difference of the wheel torques, against scrub friction.
 - **Actuators:** the drive motors with a linear torque-speed curve (stall torque, no-load speed, PWM deadband); the neck servo as a position controller limited by its torque-speed curve; the head servos (pitch, heading, roll) follow their goals with a bandwidth and a speed limit.
 - **Ground:** rolling resistance with a viscous and a constant part (floors: smooth, office carpet, living-room carpet; Physics tab), and the slope along the droid's heading at the wheel's contact point.
-- **Obstacle course** (`core/Course.cpp`; Drive tab, or `--course`): slalom, ramps at 5 / 10 / 12.5 / 15 % and a seesaw that tips under the droid's weight.
+- **Obstacle course** ([`core/Course.cpp`](core/Course.cpp); Drive tab, or `--course`): slalom, ramps at 5 / 10 / 12.5 / 15 % and a seesaw that tips under the droid's weight.
 - **Firmware:** DODroid's control loop as on the droid: balancing, wheel speed PIDs, auto position, head animation, with LibBB's PID controller and filters and quantized encoders.
 
-Masses and geometry come from the CAD (JamesB D-OEvo V3) where possible; inertias and friction are estimates (see `plugins/do/DOSim.h` and the Physics tab). They are the parameters that sim2real is meant to fit.
+Masses and geometry come from the CAD (JamesB D-OEvo V3) where possible; inertias and friction are estimates (see [`plugins/do/DOSim.h`](plugins/do/DOSim.h) and the Physics tab). They are the parameters that sim2real is meant to fit.
 
-BB-8's (`plugins/bb8/BB8Sim.cpp`) is a port of the BB-8 browser simulation's core (BBDroids `Arduino/BB8Droid/sim/sim.js`, whose README explains the model and the findings from it):
+BB-8's ([`plugins/bb8/BB8Sim.cpp`](plugins/bb8/BB8Sim.cpp)) is a port of the BB-8 browser simulation's core (BBDroids `Arduino/BB8Droid/sim/sim.js`, whose README explains the model and the findings from it):
 
 - **Pitch and roll:** two planar models with 3 degrees of freedom each: the sphere's position (rolling without slip), the pendulum below the sphere's centre, the head above it. Integrated with RK4 at 1 ms.
 - **Cornering:** the yaw rate from the axle's lean, the centrifugal force in the roll plane.
@@ -99,6 +99,6 @@ For droids with more complicated contact, such as R2-D2 (three legs, casters), o
 
 ## Checks
 
-`make check` runs scripted inputs through the droids' cores and compares them with what the browser simulations' cores (copies in `reference/`) give for the same inputs: D-O on flat ground and over the obstacle course (`test/expected.csv`, `test/expected_course.csv`), BB-8 on flat ground, in auto position with the input shaper, the shear limiter and an incline, and over the obstacle course (`test/expected_bb8*.csv`), and BB-8's robustness sweep line for line (`test/expected_bb8_robustness.txt`). It checks the plugins' parameter names, then lets Monaco Deck (headless) pair with and drive the simulator (headless) over loopback, as D-O and as BB-8. `make reference` regenerates the expected files from `reference/*.js` (with jsc on macOS, or node).
+`make check` runs scripted inputs through the droids' cores and compares them with what the browser simulations' cores (copies in [`reference/`](reference/)) give for the same inputs: D-O on flat ground and over the obstacle course ([`test/expected.csv`](test/expected.csv), [`test/expected_course.csv`](test/expected_course.csv)), BB-8 on flat ground, in auto position with the input shaper, the shear limiter and an incline, and over the obstacle course (`test/expected_bb8*.csv`), and BB-8's robustness sweep line for line ([`test/expected_bb8_robustness.txt`](test/expected_bb8_robustness.txt)). It checks the plugins' parameter names, then lets Monaco Deck (headless) pair with and drive the simulator (headless) over loopback, as D-O and as BB-8. `make reference` regenerates the expected files from `reference/*.js` (with jsc on macOS, or node).
 
 These checks show that the C++ ports compute what the browser simulations compute. They don't show that either matches the firmware: both replicate its control loops. The next step for that is compiling the firmware's own controller code into the plugins.
