@@ -24,6 +24,7 @@
 
 #include <SDL3/SDL.h>
 #include "imgui.h"
+#include "SystemFont.h"
 #include "imgui_impl_sdl3.h"
 #include "imgui_impl_sdlrenderer3.h"
 
@@ -183,21 +184,7 @@ static int runHeadless(AppOptions& o, const simcore::SimPlugin& plugin) {
     return 0;
 }
 
-static ImFont* loadFont(ImGuiIO& io) {
-    static const char* candidates[] = {
-        "/System/Library/Fonts/Supplemental/Arial.ttf", "/System/Library/Fonts/Helvetica.ttc",
-        "/usr/share/fonts/google-noto/NotoSans-Regular.ttf", "/usr/share/fonts/google-noto-vf/NotoSans[wght].ttf",
-        "/usr/share/fonts/noto/NotoSans-Regular.ttf", "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
-        "/usr/share/fonts/dejavu-sans-fonts/DejaVuSans.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
-    };
-    for(const char* path: candidates) {
-        if(FILE* f = fopen(path, "rb")) {
-            fclose(f);
-            if(ImFont* font = io.Fonts->AddFontFromFileTTF(path, 16.0f)) return font;
-        }
-    }
-    return io.Fonts->AddFontDefault();
-}
+static ImFont* loadFont(ImGuiIO& io) { return loadSystemFont(io, 16.0f); }   // SystemFont.h
 
 static void setupStyle() {
     ImGui::StyleColorsDark();
