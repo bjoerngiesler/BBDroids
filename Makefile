@@ -1,13 +1,16 @@
 # BBRemotes Simulator -- simulated droids (macOS and Linux; SDL3 required: brew install sdl3 / dnf install SDL3-devel).
 # Shares Dear ImGui and the 3D view (DroidView) with Monaco Deck, and the transport options with the
 # Monaco host tools. The droids are plugins (include/BBSimPlugin.h), built into droids/.
-#   make            build bbr_simulator, the droid plugins (droids/do, droids/bb8) and the batch tools
+#   make            build MonacoSimulator, the droid plugins (droids/do, droids/bb8) and the batch tools (on macOS
+#                   also "Monaco Simulator.app", the app bundle with icon, plugins and models)
+#   make app        just the app bundle (macOS)
 #   make STATIC=1   release build for Linux: SDL3 and the C++ runtime linked in
 #   make check      the C++ ports against the browser simulations' cores (test/expected*.csv), and Monaco Deck
 #                   (headless) pairing with and driving the simulator (headless) over loopback, D-O and BB-8
 #   make reference  regenerate test/expected*.csv from reference/*.js (needs jsc on macOS, or node)
 #   make clean
-APP      := bbr_simulator
+APP      := MonacoSimulator
+BUNDLE   := Monaco Simulator
 LIB      := ../../src
 HOST     := ../../host
 TX       := ../MonacoDeck
@@ -25,7 +28,7 @@ endif
 
 # 32-bit draw list indices: the droid model has more vertices than 16 bits can address
 CXXFLAGS := -std=gnu++17 -O2 -g -Wall -Wno-unused -MMD -MP -DBBR_HOST=1 '-DImDrawIdx=unsigned int' -I$(HOST)/include -I$(LIB) \
-            -I$(IMGUI) -I$(IMGUI)/backends -I$(TX)/src -I$(TOOLS) -Isrc -Icore -Iinclude $(SDL_CFLAGS)
+            -I$(IMGUI) -I$(IMGUI)/backends -I$(TX)/src -I$(TOOLS) -Isrc -Icore -Iinclude -I$(BUILD)/gen $(SDL_CFLAGS)
 LDFLAGS  += $(SDL_LIBS) -lpthread
 ifneq ($(shell uname),Darwin)
 LDFLAGS  += -ldl
@@ -50,7 +53,8 @@ LIBSRC   := $(shell find $(LIB) -name '*.cpp') $(HOST)/arduino_host.cpp
 IMGUISRC := imgui.cpp imgui_draw.cpp imgui_tables.cpp imgui_widgets.cpp backends/imgui_impl_sdl3.cpp backends/imgui_impl_sdlrenderer3.cpp
 APPSRC   := src/main.cpp src/SimLink.cpp src/SimParams.cpp src/SimTelemetry.cpp core/SimPlugin.cpp core/Course.cpp
 OBJ      := $(patsubst ../../%.cpp,$(BUILD)/bbr/%.o,$(LIBSRC)) $(patsubst %.cpp,$(BUILD)/imgui/%.o,$(IMGUISRC)) \
-            $(patsubst %.cpp,$(BUILD)/%.o,$(APPSRC)) $(BUILD)/tx/DroidView.o $(BUILD)/tx/UrdfModel.o $(BUILD)/tx/ModelAnimator.o
+            $(patsubst %.cpp,$(BUILD)/%.o,$(APPSRC)) $(BUILD)/tx/DroidView.o $(BUILD)/tx/UrdfModel.o $(BUILD)/tx/ModelAnimator.o \
+            $(BUILD)/tx/AppIcon.o
 # Bluetooth LE backend: CoreBluetooth on macOS, BlueZ on Linux (libsystemd), else none. "make BLE=0": without BLE
 ifeq ($(shell uname),Darwin)
 OBJ      += $(BUILD)/bbr/host/ble_macos.o
@@ -80,6 +84,28 @@ $(BUILD)/imgui/%.o: $(IMGUI)/%.cpp Makefile
 $(BUILD)/tx/%.o: $(TX)/src/%.cpp Makefile
 	@mkdir -p $(dir $@)
 	$(CXX) $(CXXFLAGS) -c $< -o $@
+
+# the window icon: Monaco Deck's AppIcon.cpp with the Bavarian Builders logo
+$(BUILD)/gen/logo_bb.inc: $(TX)/assets/bavarian_builders_logo.png
+	@mkdir -p $(dir $@)
+	@xxd -i < $< > $@
+$(BUILD)/tx/AppIcon.o: $(BUILD)/gen/logo_bb.inc
+
+# macOS: the app bundle, with the logo as icon, the droid plugins (next to the program, where it looks for them)
+# and the models; rebuilt when one of them changes (the stamp: make can't have a target with a space in its name)
+BBR_VERSION := $(shell awk '/define BBR_VERSION_(MAJOR|MINOR|PATCH) / {printf "%s%s", s, $$3; s="."}' $(LIB)/BBRConfig.h)
+ifeq ($(shell uname),Darwin)
+all: $(BUILD)/bundle.stamp
+endif
+app: $(BUILD)/bundle.stamp
+$(BUILD)/bundle.stamp: $(APP) $(PLUGINS) ../tools/make_app_bundle.sh $(TX)/assets/bavarian_builders_logo.png $(wildcard ../models/*/*)
+	@rm -rf $(BUILD)/models && mkdir -p $(BUILD)/models
+	@for d in ../models/*; do if [ -f $$d/model.urdf ]; then cp -R $$d $(BUILD)/models/; fi; done   # (no trailing / : macOS cp would copy the contents)
+	@rm -f $(BUILD)/models/*/*.py
+	@rm -rf $(BUILD)/droids && mkdir -p $(BUILD)/droids && cp $(PLUGINS) $(BUILD)/droids/   # the plugins, not their .dSYM
+	@../tools/make_app_bundle.sh . "$(BUNDLE)" $(APP) org.bavarianbuilders.MonacoSimulator $(BBR_VERSION) $(TX)/assets/bavarian_builders_logo.png \
+	    $(BUILD)/droids=MacOS/droids $(BUILD)/models=Resources/models
+	@touch $@
 
 $(BUILD)/src/%.o: src/%.cpp Makefile
 	@mkdir -p $(dir $@)
@@ -125,11 +151,11 @@ check: all $(BUILD)/dosim_check $(BUILD)/bb8sim_check
 	@./$(BUILD)/bb8_robustness > $(BUILD)/robustness.txt && diff $(BUILD)/robustness.txt test/expected_bb8_robustness.txt > /dev/null \
 	  && echo "bb8 robustness sweep: same as the browser simulation's" || (echo "bb8 robustness sweep FAILED (differs from test/expected_bb8_robustness.txt)"; exit 1)
 	@./bbr_simrun do --list > /dev/null && ./bbr_simrun bb8 --list > /dev/null && echo "plugin parameter names: valid" || (echo "plugin parameter names FAILED (bbr_simrun <droid> --list)"; exit 1)
-	@$(MAKE) -s -C $(TX) monaco_deck
+	@$(MAKE) -s -C $(TX) MonacoDeck
 	@for droid in do bb8; do \
 	  mkdir -p $(BUILD)/check && rm -f $(BUILD)/check/pairing_*; \
 	  ./$(APP) --droid $$droid --headless --loopback --data-dir $(BUILD)/check --name SimCheck --password check-password --seconds 9 > $(BUILD)/sim.log 2>&1 & simpid=$$!; \
-	  sleep 1; BBR_UDP_IF=127.0.0.1 $(TX)/monaco_deck --headless --loopback --password check-password --pair SimCheck --seconds 6 > $(BUILD)/tx.log 2>&1; tx=$$?; \
+	  sleep 1; BBR_UDP_IF=127.0.0.1 $(TX)/MonacoDeck --headless --loopback --password check-password --pair SimCheck --seconds 6 > $(BUILD)/tx.log 2>&1; tx=$$?; \
 	  wait $$simpid; sim=$$?; grep -hE "Droid:|Paired|SIM done" $(BUILD)/sim.log $(BUILD)/tx.log | sed 's|(/.*/droids/|(droids/|' | head -4; \
 	  if [ $$tx -eq 0 ] && [ $$sim -eq 0 ] && grep -q "remote drove" $(BUILD)/sim.log; then echo "simulator check ($$droid) PASSED"; \
 	  else echo "simulator check ($$droid) FAILED (transmitter $$tx, simulator $$sim)"; tail -5 $(BUILD)/sim.log; exit 1; fi; \
@@ -146,8 +172,8 @@ reference:
 	@echo "test/expected*.csv and test/expected_bb8_robustness.txt regenerated from reference/*.js"
 
 clean:
-	rm -rf $(BUILD) $(APP) droids bbr_simrun
+	rm -rf $(BUILD) $(APP) droids bbr_simrun "$(BUNDLE).app"
 
 -include $(shell find $(BUILD) -name '*.d' 2>/dev/null)
 
-.PHONY: all check reference clean
+.PHONY: all app check reference clean

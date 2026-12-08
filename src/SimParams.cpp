@@ -77,7 +77,7 @@ bool savePhysics(SimLink& link, const std::string& path) {
     const BBSimPlugin& api = link.plugin().api();
     FILE* f = fopen(path.c_str(), "w");
     if(f == nullptr) return false;
-    fprintf(f, "# BBRemotes Simulator: physics of the simulated %s (key=value)\n", api.title);
+    fprintf(f, "# Monaco Simulator: physics of the simulated %s (key=value)\n", api.title);
     for(int i = 0; i < api.numParams; i++) {
         const BBSimParam& p = api.params[i];
         if(p.kind != BBSIM_PHYSICS || p.type == BBSIM_CHOICE) continue;   // choices are presets of other values

@@ -1,13 +1,13 @@
 /*
-  BBRemotes Simulator -- a simulated droid that remotes pair with like with the real droid: a Monaco receiver with
+  Monaco Simulator -- a simulated droid that remotes pair with like with the real droid: a Monaco receiver with
   the droid's inputs and default mixes, driving the droid's simulation (a plugin, see include/BBSimPlugin.h: D-O,
   BB-8), drawn with Monaco Deck's 3D view. No SimBridge and no browser in between; the simulation runs on its
   own thread in real time, independent of the drawing.
 
-    bbr_simulator [--droid do|bb8|<plugin file>] [transport options] [--name <name>] [--model <file> [--z-up]
+    MonacoSimulator [--droid do|bb8|<plugin file>] [transport options] [--name <name>] [--model <file> [--z-up]
                   [--turns <n>]] [--simple-model] [--data-dir <dir>] [--screenshot <file.bmp> [--screenshot-after <s>]]
                   [--seconds <n>]
-    bbr_simulator --headless [--seconds <n>] [...]     no window: prints the state once a second (tests)
+    MonacoSimulator --headless [--seconds <n>] [...]     no window: prints the state once a second (tests)
 
   Transport options as for the Monaco host tools (Transport.h): UDP on the LAN by default, --sat <device>
   [--sat-bridge <radio>], --ble. Keys (while no remote sends) as the plugin says, e.g. W/S drive, A/D turn;
@@ -19,6 +19,7 @@
 #include "SimParams.h"
 #include "SimTelemetry.h"
 #include "ModelAnimator.h"
+#include "AppIcon.h"
 #include "ModelFiles.h"
 
 #include <SDL3/SDL.h>
@@ -68,8 +69,8 @@ struct AppOptions {
 };
 
 static void usage() {
-    ::printf("bbr_simulator -- a simulated droid for remotes and Monaco Deck\n\n"
-           "Usage: bbr_simulator [options]\n\n"
+    ::printf("MonacoSimulator -- a simulated droid for remotes and Monaco Deck\n\n"
+           "Usage: MonacoSimulator [options]\n\n"
            "  --droid <id|file>     the droid: a plugin from the droids folder (do, bb8) or a plugin file (default: do)\n"
            "  --name <name>         what remotes see when they search (default: the droid's, e.g. DOSim)\n"
            "  --model <file>        an OBJ or STL model instead of the URDF model (unarticulated)\n"
@@ -575,9 +576,10 @@ int main(int argc, char** argv) {
     if(opt.headless) return runHeadless(opt, *plugin);
 
     if(!SDL_Init(SDL_INIT_VIDEO)) { fprintf(stderr, "SDL_Init: %s\n", SDL_GetError()); return 1; }
-    std::string windowTitle = std::string("BBRemotes Simulator -- ") + api.title;
+    std::string windowTitle = std::string("Monaco Simulator -- ") + api.title;
     SDL_Window* window = SDL_CreateWindow(windowTitle.c_str(), 1400, 860, SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY);
     if(window == nullptr) { fprintf(stderr, "SDL_CreateWindow: %s\n", SDL_GetError()); return 1; }
+    appicon::setWindowIcon(window);
     SDL_Renderer* renderer = SDL_CreateRenderer(window, nullptr);
     if(renderer == nullptr) { fprintf(stderr, "SDL_CreateRenderer: %s\n", SDL_GetError()); return 1; }
     SDL_SetRenderVSync(renderer, 1);

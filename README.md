@@ -1,4 +1,4 @@
-# BBRemotes Simulator
+# Monaco Simulator
 
 Simulated droids that remotes and Monaco Deck pair with like with the real ones. Each is a Monaco receiver with the droid's inputs, default mixes and parameters, driving a physics model of the droid and a replica of its firmware's control loop, drawn with Monaco Deck's 3D view, plus side and front cutaway views of the model (V toggles them; BB-8's counterweight swinging inside the ball, for example). The droids are plugins: **D-O** and **BB-8** so far.
 
@@ -7,13 +7,15 @@ The simulator is meant for tuning first: controller gains in simulation, and fit
 In the window, the simulation runs on its own thread in real time (1 ms physics steps, firmware at 100 Hz), independent of the drawing.
 
 ```
-make                      # needs SDL3: brew install sdl3 / dnf install SDL3-devel
-./bbr_simulator           # D-O; remotes on Wi-Fi (UDP on the LAN)
-./bbr_simulator --droid bb8
-./bbr_simulator --ble     # remotes or a handheld on Bluetooth LE
-./bbr_simulator --sat /dev/cu.usbmodem2101 --sat-bridge xbee --sat-channel 26   # through a Monaco remote as the bridge
-./bbr_simulator --help    # all options (e.g. --tab droid opens the parameters)
+make                        # needs SDL3: brew install sdl3 / dnf install SDL3-devel
+./MonacoSimulator           # D-O; remotes on Wi-Fi (UDP on the LAN)
+./MonacoSimulator --droid bb8
+./MonacoSimulator --ble     # remotes or a handheld on Bluetooth LE
+./MonacoSimulator --sat /dev/cu.usbmodem2101 --sat-bridge xbee --sat-channel 26   # through a Monaco remote as the bridge
+./MonacoSimulator --help    # all options (e.g. --tab droid opens the parameters)
 ```
+
+On macOS, `make` also makes **Monaco Simulator.app**: an app bundle with the Bavarian Builders logo as its icon and the droid plugins and models inside (it starts D-O; `--droid` and the other options need the program itself). Signed ad hoc: it runs on the Mac it was built on.
 
 Then search for **"DOSim"** (or **"BB8Sim"**) from a remote or Monaco Deck and pair. The pairing and the mixes a remote sets are kept, per droid name and transport, in the app's settings folder (`--data-dir` for another one).
 

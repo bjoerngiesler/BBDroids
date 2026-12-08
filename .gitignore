@@ -1,5 +1,6 @@
 build/
-bbr_simulator
+MonacoSimulator
 droids/
 bbr_simrun
 *.dSYM/
+*.app/

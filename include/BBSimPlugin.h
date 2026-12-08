@@ -1,6 +1,6 @@
 /*
   BBSimPlugin.h -- the interface between a simulated droid (a plugin: a shared library) and the programs that run
-  it: the BBRemotes Simulator (bbr_simulator: Monaco, 3D view, real time), the batch runner (bbr_simrun) and
+  it: Monaco Simulator (MonacoSimulator: Monaco, 3D view, real time), the batch runner (bbr_simrun) and
   anything else that loads the library -- a tuning script in Python through ctypes, for example.
 
   Plain C, so that any language and compiler can use it. A plugin exports one function, bbsim_plugin(), which
