@@ -29,6 +29,11 @@ Result Mouse::initialize() {
     // 1. The protocol (here ESP-NOW) and a receiver. The name is what remotes show when pairing.
     protocol_.init("MouseDroid");
     protocol_.setFirmwareVersion("1.0");  // your firmware's version: remotes and Monaco Deck show it
+    // What Monaco Deck draws: the model name picks <name>/model.urdf (BBRemotes apps/models/MSE6, or your own of
+    // that name in the app's model folder); the droid type is the fallback for a display without that model (it
+    // then shows the generic model for steered droids, which is MSE6 as well).
+    protocol_.setDroidType(DROID_TYPE_STEERED);
+    protocol_.setModelName("MSE6");
     // protocol_.setBuilderId(42);   // your builder ID: other builders' remotes don't list this droid
     receiver_ = protocol_.createReceiver();
     if(receiver_ == nullptr) {
