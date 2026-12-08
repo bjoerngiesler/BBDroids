@@ -35,7 +35,6 @@
 #include <filesystem>
 #include <functional>
 #include <string>
-#include <unistd.h>
 
 using bb::rmt::ParameterRegistry;
 using bb::rmt::ParameterGroup;
@@ -143,7 +142,8 @@ static void enterDataDir(AppOptions& o) {
     if(!dir.empty()) {
         std::error_code ec;
         std::filesystem::create_directories(dir, ec);
-        if(chdir(dir.c_str()) != 0) fprintf(stderr, "Can't work in %s; pairing goes to the current directory\n", dir.c_str());
+        std::filesystem::current_path(dir, ec);
+        if(ec) fprintf(stderr, "Can't work in %s; pairing goes to the current directory\n", dir.c_str());
     }
     o.sim.stateFile = "pairing_" + o.sim.name + "_" + transportKey(o.sim.transport) + ".bin";
     o.keyFile = "key_" + o.sim.name + ".txt";

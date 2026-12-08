@@ -1,22 +1,48 @@
 #include "SimPlugin.h"
 
-#include <dlfcn.h>
 #include <filesystem>
 #include <algorithm>
+#if defined(_WIN32)
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
+#else
+#include <dlfcn.h>
+#endif
 
 namespace fs = std::filesystem;
 
 namespace simcore {
 
+// The plugins are shared libraries: .dylib, .so or .dll, loaded with dlopen() or LoadLibrary()
+#if defined(_WIN32)
+static const char* EXT = ".dll";
+static void* openLibrary(const fs::path& p) { return (void*)LoadLibraryW(p.wstring().c_str()); }
+static void* librarySymbol(void* h, const char* name) { return (void*)GetProcAddress(HMODULE(h), name); }
+static void closeLibrary(void* h) { FreeLibrary(HMODULE(h)); }
+static std::string libraryError() { return "Windows error " + std::to_string(GetLastError()); }
+#else
 #if defined(__APPLE__)
 static const char* EXT = ".dylib";
 #else
 static const char* EXT = ".so";
 #endif
+static void* openLibrary(const fs::path& p) { return dlopen(p.c_str(), RTLD_NOW | RTLD_LOCAL); }
+static void* librarySymbol(void* h, const char* name) { return dlsym(h, name); }
+static void closeLibrary(void* h) { dlclose(h); }
+static std::string libraryError() { const char* e = dlerror(); return e ? e : "?"; }
+#endif
 
 static std::vector<fs::path> pluginDirs(const std::string& programPath) {
     std::vector<fs::path> dirs;
     std::error_code ec;
+#if defined(_WIN32)
+    // argv[0] may lack the .exe, or be found on PATH: ask Windows where the program is
+    wchar_t exe[MAX_PATH];
+    DWORD n = GetModuleFileNameW(nullptr, exe, MAX_PATH);
+    if(n > 0 && n < MAX_PATH) dirs.push_back(fs::path(exe).parent_path() / "droids");
+    else
+#endif
     if(!programPath.empty()) {
         fs::path p = fs::canonical(fs::absolute(programPath, ec), ec);
         if(!ec) dirs.push_back(p.parent_path() / "droids");
@@ -26,13 +52,13 @@ static std::vector<fs::path> pluginDirs(const std::string& programPath) {
 }
 
 SimPlugin::~SimPlugin() {
-    if(handle_) dlclose(handle_);
+    if(handle_) closeLibrary(handle_);
 }
 
 std::unique_ptr<SimPlugin> SimPlugin::load(const std::string& idOrPath, const std::string& programPath, std::string& error) {
     std::string path;
     std::error_code ec;
-    if(idOrPath.find('/') != std::string::npos || fs::exists(idOrPath, ec)) path = fs::absolute(idOrPath, ec).string();
+    if(idOrPath.find_first_of("/\\") != std::string::npos || fs::exists(idOrPath, ec)) path = fs::absolute(idOrPath, ec).string();
     else {
         for(const auto& d: pluginDirs(programPath)) {
             fs::path p = d / (idOrPath + EXT);
@@ -40,13 +66,13 @@ std::unique_ptr<SimPlugin> SimPlugin::load(const std::string& idOrPath, const st
         }
         if(path.empty()) { error = "No droid plugin \"" + idOrPath + "\" (looked for " + idOrPath + EXT + " in the droids folder next to the program)"; return nullptr; }
     }
-    void* h = dlopen(path.c_str(), RTLD_NOW | RTLD_LOCAL);
-    if(h == nullptr) { const char* e = dlerror(); error = "Can't load " + path + ": " + (e ? e : "?"); return nullptr; }
-    BBSimPluginFn fn = (BBSimPluginFn)dlsym(h, "bbsim_plugin");
-    if(fn == nullptr) { dlclose(h); error = path + " is not a droid plugin (no bbsim_plugin())"; return nullptr; }
+    void* h = openLibrary(fs::path(path));
+    if(h == nullptr) { error = "Can't load " + path + ": " + libraryError(); return nullptr; }
+    BBSimPluginFn fn = (BBSimPluginFn)librarySymbol(h, "bbsim_plugin");
+    if(fn == nullptr) { closeLibrary(h); error = path + " is not a droid plugin (no bbsim_plugin())"; return nullptr; }
     const BBSimPlugin* api = fn();
     if(api == nullptr || api->apiVersion != BBSIM_API_VERSION) {
-        dlclose(h);
+        closeLibrary(h);
         error = path + ": plugin interface version " + std::to_string(api ? api->apiVersion : -1) + ", this program needs " + std::to_string(BBSIM_API_VERSION);
         return nullptr;
     }
