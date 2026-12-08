@@ -11,7 +11,7 @@
 
   Transport options as for the Monaco host tools (Transport.h): UDP on the LAN by default, --sat <device>
   [--sat-bridge <radio>], --ble. Keys (while no remote sends) as the plugin says, e.g. W/S drive, A/D turn;
-  Space pause, R reset; drag to turn the camera, scroll to zoom.
+  Space pause, R reset; drag to turn the camera, scroll to zoom; Ctrl + / Ctrl - / Ctrl 0 the size of the panel.
 */
 #include "SimLink.h"
 #include "DroidView.h"
@@ -186,6 +186,38 @@ static int runHeadless(AppOptions& o, const simcore::SimPlugin& plugin) {
 
 static ImFont* loadFont(ImGuiIO& io) { return loadSystemFont(io, 16.0f); }   // SystemFont.h
 
+// The size of the user interface: the display's scale (Windows at 150% or 200%, where SDL's window coordinates are
+// pixels; 1 on macOS and on Wayland, where they are already points), times the zoom set with Ctrl + / Ctrl - / Ctrl 0
+// (kept in ui_zoom.txt). px() scales a size in points of the 100% layout.
+static float g_displayScale = 1, g_zoom = 1;
+static float px(float v) { return v * g_displayScale * g_zoom; }
+
+static float displayScale(SDL_Window* window) {
+    float density = SDL_GetWindowPixelDensity(window), scale = SDL_GetWindowDisplayScale(window);
+    return density > 0 && scale > 0 ? std::max(0.5f, std::min(4.0f, scale / density)) : 1.0f;
+}
+
+static void setupStyle();
+//! The style at the current size: rebuilt from the unscaled style, then scaled (fonts too: ImGui renders them anew)
+static void applyUiScale() {
+    ImGui::GetStyle() = ImGuiStyle();
+    setupStyle();
+    ImGui::GetStyle().ScaleAllSizes(px(1));
+    ImGui::GetStyle().FontScaleDpi = px(1);
+}
+
+static void loadZoom() {
+    if(FILE* f = fopen("ui_zoom.txt", "r")) {
+        float z;
+        if(fscanf(f, "%f", &z) == 1) g_zoom = std::max(0.5f, std::min(3.0f, z));
+        fclose(f);
+    }
+}
+
+static void saveZoom() {
+    if(FILE* f = fopen("ui_zoom.txt", "w")) { fprintf(f, "%.2f\n", g_zoom); fclose(f); }
+}
+
 static void setupStyle() {
     ImGui::StyleColorsDark();
     ImGuiStyle& style = ImGui::GetStyle();
@@ -319,7 +351,7 @@ static void pluginParam(SimLink& link, int i) {
     } else if(d.type == BBSIM_CHOICE) {
         std::vector<std::string> choices = splitChoices(d.choices);
         int v = (int)link.param(i);
-        ImGui::SetNextItemWidth(-90);
+        ImGui::SetNextItemWidth(-px(90));
         if(ImGui::BeginCombo(label, v >= 0 && v < (int)choices.size() ? choices[v].c_str() : "Custom")) {
             for(int k = 0; k < (int)choices.size(); k++) if(ImGui::Selectable(choices[k].c_str(), k == v)) link.setParam(i, k);
             ImGui::EndCombo();
@@ -357,7 +389,7 @@ static void passwordField(SimLink& link, const SimSnapshot& s, const AppOptions&
     static char pw[64] = "";
     if(s.hasKey) ImGui::TextColored(ImColor(ui::MUTED), "Password set (key ID %08x)", (unsigned)s.keyID);
     else ImGui::TextColored(ImColor(ui::WARN), "No password: nothing can pair");
-    ImGui::SetNextItemWidth(160);
+    ImGui::SetNextItemWidth(px(160));
     bool enter = ImGui::InputTextWithHint("##pw", s.hasKey ? "new password" : "password", pw, sizeof pw,
                                           ImGuiInputTextFlags_Password | ImGuiInputTextFlags_EnterReturnsTrue);
     ImGui::SameLine();
@@ -388,12 +420,12 @@ static void drawElevation(ImDrawList* dl, DroidView& droid, ImVec2 p0, ImVec2 si
     joints["base_x"] = joints["base_y"] = joints["base_yaw"] = 0;   // fixed to the droid
     float height = std::max(0.2f, droid.urdfHeight() + (modelY - groundY));
     float top = modelY + droid.urdfHeight();
-    float ppm = std::min((size.y - 56) / height, size.x * 0.8f / height);   // pixels per metre
+    float ppm = std::min((size.y - px(56)) / height, size.x * 0.8f / height);   // pixels per metre
     DroidView::Camera cam;
     cam.ortho = true; cam.cutaway = true; cam.elevation = 0;
     cam.azimuth = side ? 0 : 90;   // from the droid's right (forward to the right), from the front (its right on the left)
     cam.targetY = (top + groundY) / 2;
-    ImVec2 c(p0.x + size.x / 2, p0.y + 26 + (size.y - 26 - 20) / 2);
+    ImVec2 c(p0.x + size.x / 2, p0.y + px(26) + (size.y - px(26) - px(20)) / 2);
     // the ground, with ticks every 0.25 m (labels every metre) moving under the droid in the side view
     float gy = c.y + (cam.targetY - groundY) * ppm;
     dl->AddLine(ImVec2(p0.x, gy), ImVec2(p1.x, gy), IM_COL32(150, 160, 175, 255), 1.5f);
@@ -405,7 +437,7 @@ static void drawElevation(ImDrawList* dl, DroidView& droid, ImVec2 p0, ImVec2 si
         if(major && side) { char b[16]; snprintf(b, sizeof b, "%d m", k / 4); dl->AddText(ImVec2(x + 3, gy + 2), ui::MUTED, b); }
     }
     droid.drawURDF(dl, c, ppm, cam, joints, modelY);
-    dl->AddText(ImVec2(p0.x + 10, p0.y + 6), ui::MUTED, side ? "Side (from the right, forward ->)" : "Front (its right <-)");
+    dl->AddText(ImVec2(p0.x + px(10), p0.y + px(6)), ui::MUTED, side ? "Side (from the right, forward ->)" : "Front (its right <-)");
     dl->PopClipRect();
 }
 
@@ -468,9 +500,9 @@ static void courseScene(const simcore::Course& course, double seesawAngle, const
 
 static void panel(SimLink& link, const SimSnapshot& s, const AppOptions& o, bool& camFollow) {
     ImGuiIO& io = ImGui::GetIO();
-    float w = 380;
-    ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x - w - 12, 12));
-    ImGui::SetNextWindowSize(ImVec2(w, io.DisplaySize.y - 24));
+    float w = std::min(px(380), io.DisplaySize.x * 0.6f);
+    ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x - w - px(12), px(12)));
+    ImGui::SetNextWindowSize(ImVec2(w, io.DisplaySize.y - px(24)));
     std::string title = std::string(link.plugin().api().title) + " Simulator";
     ImGui::Begin(title.c_str(), nullptr, ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoCollapse);
     if(!ImGui::BeginTabBar("tabs")) { ImGui::End(); return; }
@@ -514,7 +546,7 @@ static void drivePanel(SimLink& link, const SimSnapshot& s, const AppOptions& o,
     static const char* scaleNames[] = {"Real time", "0.5x", "0.25x", "0.1x"};
     int sc = 0;
     for(int i = 0; i < 4; i++) if(fabs(s.timeScale - scales[i]) < 1e-6) sc = i;
-    ImGui::SetNextItemWidth(-90);
+    ImGui::SetNextItemWidth(-px(90));
     if(ImGui::Combo("Speed", &sc, scaleNames, 4)) link.setTimeScale(scales[sc]);
     ImGui::Checkbox("Camera follows", &camFollow);
     ImGui::SameLine();
@@ -531,9 +563,9 @@ static void drivePanel(SimLink& link, const SimSnapshot& s, const AppOptions& o,
         ImGui::EndTable();
     }
     ImGui::SeparatorText(api.plotTitle ? api.plotTitle : "Plot");
-    plotPanel(api, s, 120);
+    plotPanel(api, s, px(120));
     ImGui::Spacing();
-    ImGui::TextColored(ImColor(ui::MUTED), "%s, Space pause,\nR reset. Drag to turn the camera, scroll to zoom.", api.keyHelp ? api.keyHelp : "");
+    ImGui::TextColored(ImColor(ui::MUTED), "%s, Space pause,\nR reset. Drag to turn the camera, scroll to zoom.\nCtrl + / Ctrl -: larger / smaller text.", api.keyHelp ? api.keyHelp : "");
 }
 
 // A channel's value by name from a snapshot (0 if the plugin has no such channel)
@@ -567,6 +599,15 @@ int main(int argc, char** argv) {
     SDL_Window* window = SDL_CreateWindow(windowTitle.c_str(), 1400, 860, SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY);
     if(window == nullptr) { fprintf(stderr, "SDL_CreateWindow: %s\n", SDL_GetError()); return 1; }
     appicon::setWindowIcon(window);
+    g_displayScale = displayScale(window);
+    loadZoom();
+    if(g_displayScale != 1) {   // the window as large as at 100%, if the screen has room for it
+        SDL_Rect area;
+        int w = int(1400 * g_displayScale), h = int(860 * g_displayScale);
+        if(SDL_GetDisplayUsableBounds(SDL_GetDisplayForWindow(window), &area)) { w = std::min(w, area.w - 40); h = std::min(h, area.h - 80); }
+        SDL_SetWindowSize(window, w, h);
+        SDL_SetWindowPosition(window, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED);
+    }
     SDL_Renderer* renderer = SDL_CreateRenderer(window, nullptr);
     if(renderer == nullptr) { fprintf(stderr, "SDL_CreateRenderer: %s\n", SDL_GetError()); return 1; }
     SDL_SetRenderVSync(renderer, 1);
@@ -575,7 +616,7 @@ int main(int argc, char** argv) {
     ImGui::CreateContext();
     ImGuiIO& io = ImGui::GetIO();
     io.IniFilename = nullptr;
-    setupStyle();
+    applyUiScale();
     loadFont(io);
     ImGui_ImplSDL3_InitForSDLRenderer(window, renderer);
     ImGui_ImplSDLRenderer3_Init(renderer);
@@ -621,6 +662,14 @@ int main(int argc, char** argv) {
         while(SDL_PollEvent(&e)) {
             ImGui_ImplSDL3_ProcessEvent(&e);
             if(e.type == SDL_EVENT_QUIT) done = true;
+            if(e.type == SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED) { g_displayScale = displayScale(window); applyUiScale(); }
+            if(e.type == SDL_EVENT_KEY_DOWN && (e.key.mod & (SDL_KMOD_CTRL | SDL_KMOD_GUI))) {   // zoom: Ctrl (Cmd) + - 0
+                float z = g_zoom;
+                if(e.key.key == SDLK_EQUALS || e.key.key == SDLK_PLUS || e.key.key == SDLK_KP_PLUS) z = std::min(3.0f, z * 1.25f);
+                if(e.key.key == SDLK_MINUS || e.key.key == SDLK_KP_MINUS) z = std::max(0.5f, z / 1.25f);
+                if(e.key.key == SDLK_0 || e.key.key == SDLK_KP_0) z = 1;
+                if(z != g_zoom) { g_zoom = z; applyUiScale(); saveZoom(); }
+            }
             if(e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat && !io.WantTextInput) {   // (not while typing a value)
                 SimSnapshot s = link.snapshot();
                 if(e.key.scancode == SDL_SCANCODE_SPACE) link.setPaused(!s.paused);
@@ -668,7 +717,7 @@ int main(int argc, char** argv) {
         ImDrawList* bg = ImGui::GetBackgroundDrawList();
         ImVec2 ds = io.DisplaySize;
         bg->AddRectFilled(ImVec2(0, 0), ds, ui::BG);
-        float viewW = ds.x - 380 - 24;
+        float viewW = ds.x - std::min(px(380), ds.x * 0.6f) - px(24);
         ImVec2 center(viewW / 2, ds.y * (g_showElevations && droid.isURDF() ? 0.40f : 0.55f));
         float focal = std::min(viewW, ds.y) * 1.1f;
         float lift = (float)s.groundHeight, h0 = (float)st.modelHeight;
@@ -694,9 +743,9 @@ int main(int argc, char** argv) {
                 if(st.t < lastT) travelled = 0;
                 travelled += st.speed * (st.t - lastT);
                 lastT = st.t;
-                float w = std::min(360.0f, (viewW - 36) / 2), h = std::min(w * 0.85f, ds.y * 0.42f);
+                float w = std::min(px(360), (viewW - px(36)) / 2), h = std::min(w * 0.85f, ds.y * 0.42f);
                 for(int k = 0; k < 2; k++)
-                    drawElevation(bg, droid, ImVec2(12 + k * (w + 12), ds.y - h - 12), ImVec2(w, h), k == 0, joints, -h0, -h0 - lift, (float)travelled);
+                    drawElevation(bg, droid, ImVec2(px(12) + k * (w + px(12)), ds.y - h - px(12)), ImVec2(w, h), k == 0, joints, -h0, -h0 - lift, (float)travelled);
             }
         } else {
             // the simple D-O (or an unarticulated model), posed from D-O's channels
@@ -714,8 +763,8 @@ int main(int argc, char** argv) {
             DroidView::drawGround(bg, center, focal, cam, -h0 - lift, (float)st.x, (float)st.z, &s.trail);
             droid.draw(bg, center, focal, cam, pose);
         }
-        if(s.paused) bg->AddText(ImVec2(24, 20), ui::ACCENT, "Paused (Space)");
-        else if(s.timeScale != 1) { char b[40]; snprintf(b, sizeof b, "Slow motion: %.2gx", s.timeScale); bg->AddText(ImVec2(24, 20), ui::ACCENT, b); }
+        if(s.paused) bg->AddText(ImVec2(px(24), px(20)), ui::ACCENT, "Paused (Space)");
+        else if(s.timeScale != 1) { char b[40]; snprintf(b, sizeof b, "Slow motion: %.2gx", s.timeScale); bg->AddText(ImVec2(px(24), px(20)), ui::ACCENT, b); }
 
         panel(link, s, opt, camFollow);
 

@@ -19,7 +19,7 @@ On macOS, `make` also makes **Monaco Simulator.app**: an app bundle with the Bav
 
 Then search for **"DOSim"** (or **"BB8Sim"**) from a remote or Monaco Deck and pair. The pairing and the mixes a remote sets are kept, per droid name and transport, in the app's settings folder (`--data-dir` for another one).
 
-- **Driving:** while a remote sends, it drives (the panel says "Remote drives" with the packet rate); otherwise the keyboard: W/S drive, A/D turn (D-O) or lean (BB-8), Q/E neck lean (D-O). Space pauses, R resets.
+- **Driving:** while a remote sends, it drives (the panel says "Remote drives" with the packet rate); otherwise the keyboard: W/S drive, A/D turn (D-O) or lean (BB-8), Q/E neck lean (D-O). Space pauses, R resets. Ctrl + and Ctrl - (Cmd on the Mac) make the panel and its text larger or smaller, Ctrl 0 goes back; the size is kept. On Windows the panel follows the display scaling (150%, 200%).
 - **Panel:** drive on/off, drive mode (velocity, position, auto position), slow motion, camera follow, the obstacle course; the droid's state and a plot of the speed over the last 10 s.
 - **Telemetry:** speed, pitch, roll, heading and drive mode go back to the remote at 25 Hz, as from the droid.
 - **Mappings:** Monaco Deck's Mappings tab (or a remote's mix editing) works on the simulator's mixes like on the droid's.
