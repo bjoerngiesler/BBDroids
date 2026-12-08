@@ -3,8 +3,12 @@
 #include <filesystem>
 #include <algorithm>
 #if defined(_WIN32)
+#ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
-#define NOMINMAX
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX   // (MinGW's C++ library defines it too)
+#endif
 #include <windows.h>
 #else
 #include <dlfcn.h>

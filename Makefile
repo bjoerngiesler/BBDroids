@@ -30,7 +30,7 @@ endif
 
 # 32-bit draw list indices: the droid model has more vertices than 16 bits can address
 CXXFLAGS := -std=gnu++17 -O2 -g -Wall -Wno-unused -MMD -MP -DBBR_HOST=1 '-DImDrawIdx=unsigned int' -I$(HOST)/include -I$(LIB) \
-            -I$(IMGUI) -I$(IMGUI)/backends -I$(TX)/src -I$(TOOLS) -Isrc -Icore -Iinclude -I$(BUILD)/gen $(SDL_CFLAGS)
+            -I$(IMGUI) -I$(IMGUI)/backends -I$(TX)/src -I$(TOOLS) -Isrc -Icore -Iinclude -I$(BUILD)/gen $(SDL_CFLAGS) $(PLATFORM_CXXFLAGS)
 LDFLAGS  += $(SDL_LIBS) -lpthread $(PLATFORM_LDFLAGS)
 ifeq ($(PLATFORM),linux)
 LDFLAGS  += -ldl
