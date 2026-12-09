@@ -16,7 +16,7 @@ LIB      := ../../src
 HOST     := ../../host
 TX       := ../MonacoDeck
 IMGUI    := $(TX)/third_party/imgui
-TOOLS    := ../../examples/MonacoHostTools
+TOOLS    := ../MonacoHostTools
 BUILD    := build
 CXX      ?= c++
 include $(HOST)/platform.mk

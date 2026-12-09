@@ -41,7 +41,7 @@ struct Instance {
     double domeH = 0;   // dome rotation, degrees, + = to the left (cosmetic: the model has no dome spin)
 };
 
-// ---- inputs: as the BB-8 browser simulation reads them from SimBridge (examples/SimBridge/src/SimBridgeCore.h):
+// ---- inputs: as the BB-8 browser simulation reads them from SimBridge (apps/SimBridge/src/SimBridgeCore.h):
 // vel -> drive, turn -> body lean, headP/headR -> dome pitch/roll (unscaled, +-1 = +-180 servo degrees, as in the
 // firmware), headH -> dome rotation (cosmetic)
 #define I_CEN {-100, -50, 0, 50, 100}

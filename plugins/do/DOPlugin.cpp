@@ -41,7 +41,7 @@ struct Instance {
 };
 
 // ---- inputs: those of NewDODroid (DODroid.cpp), same order, default axis layout (BBRTypes.h); the secondary
-// (right) remote's axes are + 19. As SimBridge (examples/SimBridge/src/SimBridgeCore.h).
+// (right) remote's axes are + 19. As SimBridge (apps/SimBridge/src/SimBridgeCore.h).
 #define I_CEN {-100, -50, 0, 50, 100}
 #define I_POS {0, 25, 50, 75, 100}
 const BBSimInput INPUTS[] = {
