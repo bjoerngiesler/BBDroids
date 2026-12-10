@@ -21,8 +21,10 @@ on:
 
 jobs:
   macos:
-    # GitHub's hosted Mac: the self-hosted one (BBRemotes scripts/setup_mac_runner.sh) is registered for BBRemotes only
-    runs-on: macos-latest
+    # Pushes and manual runs: the self-hosted Mac (BBRemotes: scripts/setup_mac_runner.sh BBDroids), as GitHub's hosted
+    # macOS runners often keep a job queued until it's cancelled. Pull requests: GitHub's runner, so code from a fork
+    # never runs on the Mac.
+    runs-on: ${{ github.event_name == 'pull_request' && 'macos-latest' || 'bbdroids-mac' }}
     env:
       SDL_BRANCH: release-3.4.x
       MACOSX_DEPLOYMENT_TARGET: '11.0'
@@ -51,6 +53,7 @@ jobs:
       - name: SDL3 (static library, arm64 and x86_64)
         if: steps.sdlcache.outputs.cache-hit != 'true'
         run: |
+          rm -rf sdl sdl3   # the self-hosted Mac keeps the workspace
           git clone --depth 1 --branch "$SDL_BRANCH" https://github.com/libsdl-org/SDL.git sdl
           cmake -S sdl -B sdl/build -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$GITHUB_WORKSPACE/sdl3" \
             -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64" -DSDL_SHARED=OFF -DSDL_STATIC=ON -DSDL_TESTS=OFF -DSDL_EXAMPLES=OFF
@@ -70,6 +73,7 @@ jobs:
       - name: Package
         run: |
           d=monaco-simulator-macos-universal
+          rm -rf $d $d.zip
           mkdir -p $d
           cp -R "BBDroids/Simulator/Monaco Simulator.app" BBDroids/Simulator/bbr_simrun $d/
           mkdir -p $d/droids && cp BBDroids/Simulator/droids/*.dylib $d/droids/   # for bbr_simrun (the app has its own)
