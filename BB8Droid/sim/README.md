@@ -1,6 +1,6 @@
 # BB-8 Drive Simulation and Controller Tuning
 
-Status: 2026-11-24. Covers the firmware in `Arduino/BB8Droid` with `Arduino/LibBB`.
+Status: 2026-11-24. Covers the firmware in `BB8Droid` with LibBB (https://github.com/bjoerngiesler/LibBB).
 
 This folder holds theoretical work that was done entirely in simulation. **None of it has been tested on the hardware.** The firmware builds with `pio run`, but it has not run on the droid with these changes.
 
@@ -531,7 +531,7 @@ The button "Ideal head compensation for these masses" in the simulation does thi
 
 The defaults now contain compensation values whose signs come from the simulation. **If a sign is wrong, the effect doubles instead of cancelling.** So check each one before driving freely, and flip the sign if it's wrong.
 
-1. **Build and flash:** `pio run` in `Arduino/BB8Droid`.
+1. **Build and flash:** `pio run` in `BB8Droid`.
 2. **Check the roll axis:** with `ROLL_REDUCTION` = 1 and `body_roll_range` 25, the servo range is ±25 servo degrees. Before anything else, check at standstill with the drive off that the pendulum has its full travel free.
 3. **Roll controller:** first at standstill or on the test stand, with small steps (5°) and `roll_debug` on. The gyro rate must match the angle rate in sign (comment in `setControlOutput()`). Watch the servo load (`maxRollLoad_`).
 4. **Roll at speed (section 3.7):** raise the speed step by step, at each step make a small head swing from side to side, and watch for oscillation of the lean. `roll_debug` prints the effective kd. If it oscillates, lower `roll_kd_speed` (e.g. 700). Only then try the full head swing at full speed, and stop from there.
