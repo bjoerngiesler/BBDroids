@@ -135,7 +135,7 @@ void BoxSim::reset() {
     stickT_ = twistT_ = quietT_ = 0; lastBalance_ = lastWaddle_ = false;
     place(startPose);
     phase = startPose == POSE_FACE ? IDLE : BALANCE;
-    t0_ = 0; moveLabel = "";
+    t0_ = 0; moveLabel = ""; preK_ = -1; tumbleAngle_ = 0;
 }
 
 void BoxSim::euler(double& yaw, double& roll, double& pitch) const {
@@ -162,12 +162,17 @@ double BoxSim::idleSpeed() const {
     return fw.idleRpm > 0 && input.driveOn && !input.stop ? fw.idleRpm / RPM : 0;
 }
 
+bool BoxSim::respinActive() const {
+    return preK_ >= 0 && input.driveOn && !input.stop && (fw.respinHold <= 0 || t - preT_ < fw.respinHold);
+}
+
 void BoxSim::holdIdle() {
     // between moves: the idle speed (or braked); during a move, the wheels it doesn't use down to 0 with their
     // motors, then braked -- their momentum would turn the tumbling box (gyroscopic torque, w x h)
     double w0 = phase == IDLE ? idleSpeed() : 0;
     for(int k = 0; k < 3; k++) {
-        if(w0 != 0) { motorCmd[k] = spinTorque(k, w0); brakeCmd[k] = 0; }
+        if(phase == IDLE && k == preK_ && respinActive()) { motorCmd[k] = spinTorque(k, preW_); brakeCmd[k] = 0; }
+        else if(w0 != 0) { motorCmd[k] = spinTorque(k, w0); brakeCmd[k] = 0; }
         else if(std::fabs(wheelW[k]) > 2) { motorCmd[k] = spinTorque(k, 0); brakeCmd[k] = 0; }
         else brakeWheel(k);
     }
@@ -198,7 +203,11 @@ void BoxSim::startTumble(double dx, double dy) {
     for(int i = 1; i < 3; i++) if(std::fabs(proj[i]) > std::fabs(proj[k])) k = i;
     k_ = k;
     target_ = sgn(proj[k]) * fw.tumbleRpm / RPM;
+    tumbleAxis_ = n * (1 / n.norm());
+    bool ready = k == preK_ && respinActive() && sgn(preW_) == sgn(target_);
+    preK_ = -1;
     phase = SPINUP; t0_ = t;
+    if(ready && std::fabs(target_ - wheelW[k]) < 0.5) { phase = COAST; t0_ = t - fw.coastTime; }   // spun up already
 }
 
 void BoxSim::startTwist(double sign) {
@@ -247,17 +256,18 @@ void BoxSim::control(double dt) {
     } else stickT_ = 0;
     if(phase == IDLE && !stop && std::fabs(input.twist) > fw.stickThreshold) {
         twistT_ += dt;
-        if(twistT_ >= fw.stickHold) { startTwist(sgn(input.twist)); twistT_ = 0; }
+        if(twistT_ >= fw.stickHold) { preK_ = -1; startTwist(sgn(input.twist)); twistT_ = 0; }
     } else twistT_ = 0;
     if(input.balance && !lastBalance_) {
         if(phase == BALANCE) phase = SPINDOWN;
-        else if(phase == IDLE && contacts <= 2 && contacts > 0) { phase = BALANCE; t0_ = t; }
+        else if(phase == IDLE && contacts <= 2 && contacts > 0) { phase = BALANCE; t0_ = t; preK_ = -1; }
         else if(phase == IDLE) moveLabel = "balance: needs an edge or a corner (jumping up isn't simulated yet)";
     }
     lastBalance_ = input.balance;
-    if(input.waddle && !lastWaddle_ && phase == IDLE && !stop) { phase = WADDLE; wStep_ = 0; waddleCycles = 0; t0_ = t; wYaw0_ = heading; }
+    if(input.waddle && !lastWaddle_ && phase == IDLE && !stop) { phase = WADDLE; preK_ = -1; wStep_ = 0; waddleCycles = 0; t0_ = t; wYaw0_ = heading; }
     lastWaddle_ = input.waddle;
     if(stop && phase != IDLE && phase != SPINDOWN && phase != TUMBLING && phase != SETTLE) phase = SPINDOWN;
+    if(phase == IDLE && preK_ >= 0 && !respinActive()) preK_ = -1;   // held long enough (or stop): down to idle
 
     holdIdle();
     switch(phase) {
@@ -273,11 +283,16 @@ void BoxSim::control(double dt) {
         break;
     case BRAKE:
         brakeWheel(k_);
-        if(std::fabs(wheelW[k_]) < 0.3) { phase = TUMBLING; t0_ = t; tumbles++; }
+        if(std::fabs(wheelW[k_]) < 0.3) { phase = TUMBLING; t0_ = t; tumbles++; tumbleAngle_ = 0; }
         break;
     case TUMBLING:
-        brakeWheel(k_);
-        if(settled(0.4)) phase = IDLE;
+        tumbleAngle_ += omegaW().dot(tumbleAxis_) * dt;
+        if(fw.respin && !stop && (preK_ == k_ || tumbleAngle_ * R2D >= fw.respinAngle)) {
+            // past the top: spin the wheel up again the same way
+            motorCmd[k_] = spinTorque(k_, target_); brakeCmd[k_] = 0;
+            preK_ = k_; preW_ = target_; preT_ = t;
+        } else brakeWheel(k_);
+        if(settled(0.4)) { phase = IDLE; if(preK_ >= 0) preT_ = t; }
         break;
     case TWIST_SPIN:
         brakeCmd[k_] = 0;

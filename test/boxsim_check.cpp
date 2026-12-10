@@ -42,6 +42,7 @@ static BoxSim make(double rpm, double brake, double mu) {
     BoxSim s;
     s.p.brakeTorque = brake; s.p.mu = mu; s.applyParams();
     s.fw.tumbleRpm = rpm;
+    s.fw.respin = false;   // the MuJoCo study's controller
     s.reset();
     s.advance(0.5);   // settle on the floor
     return s;
@@ -125,6 +126,23 @@ int main(int argc, char** argv) {
         checkRange("waddle 3 cycles: y (MuJoCo -4.2)", d.y * 100, -3, 3, "cm");
         checkRange("waddle 3 cycles: yaw (MuJoCo +1.1)", s.heading * R2D, -4, 4, "deg");
         if(verbose) printf("  (waddle took %.1f s, MuJoCo 17.3 s)\n", s.t - t0);
+    }
+
+    // beyond the study: the tumble wheel spun up again during the tumble, stick held forward -- straight, and faster
+    // than without (43.2 s for 6 tumbles)
+    {
+        BoxSim s = make(2400, 150, 0.9);
+        s.fw.respin = true;
+        V3 c0 = s.centreW();
+        double t0 = s.t;
+        s.input.fwd = 1;
+        while(s.tumbles < 6 && s.t - t0 < 60) s.advance(0.001);
+        s.input.fwd = 0;
+        while(s.phase != IDLE && s.t - t0 < 70) s.advance(0.001);
+        V3 d = s.centreW() - c0;
+        checkRange("respin, 6 tumbles held: x", d.x, 3.05, 3.15, "m");
+        checkRange("respin, 6 tumbles held: y", d.y, -0.03, 0.03, "m");
+        checkRange("respin, 6 tumbles held: time", s.t - t0, 30, 36, "s");
     }
 
     printf(failures ? "boxsim check FAILED (%d outside tolerance)\n" : "boxsim check: within tolerance of the MuJoCo study\n", failures);

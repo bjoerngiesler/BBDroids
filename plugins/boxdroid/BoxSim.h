@@ -116,6 +116,11 @@ struct Firmware {
     double stickThreshold = 0.7; // stick deflection that starts a move
     double stickHold = 0.25;     // s   how long it must stay there
     double fallAngle = 25;       // deg balancing gives up beyond this tilt
+    bool respin = true;          // spin the tumble wheel up again during the tumble, the same way: the reaction
+                                 //     brakes the fall (softer landing), and the next tumble that way needs only
+                                 //     the brake (its axis is still along the tumble axis, so no gyroscopic torque)
+    double respinAngle = 45;     // deg of the tumble at which it starts (45: the COM is over the edge)
+    double respinHold = 5;       // s   how long the wheel stays at speed afterwards (0: until another move)
     double idleRpm = 0;          // wheel speed between moves, all three wheels, + about their axes (0: braked at
                                  //     rest). A move starts its wheel from there and spins the others down to 0
                                  //     first (their momentum would turn the tumbling box); they spin up again once
@@ -187,7 +192,8 @@ private:
     bool settled(double minTime) const;
     void holdIdle();
     bool othersStopped(int a, int b = -1) const;   //!< the wheels other than a and b at rest
-    double idleSpeed() const;    //!< rad/s: what the wheels run at between moves now
+    double idleSpeed() const;
+    bool respinActive() const;    //!< rad/s: what the wheels run at between moves now
     void brakeWheel(int k) { motorCmd[k] = 0; brakeCmd[k] = 1; }
     double spinTorque(int k, double target) const;
     void balanceTorques(bool& fell);
@@ -218,6 +224,11 @@ private:
     double wTiltW_ = 0, wYawW_ = 0, wYaw0_ = 0, wSide_ = 1;
     bool wBraking_[3] = {};
     double peakT_ = 0;
+    // respin: the tumble axis (world), the angle turned about it, and the wheel kept at speed for the next tumble
+    V3 tumbleAxis_;
+    double tumbleAngle_ = 0;
+    int preK_ = -1;
+    double preW_ = 0, preT_ = 0;
 };
 
 } // namespace boxsim

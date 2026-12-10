@@ -135,6 +135,10 @@ std::vector<Def> makeParams() {
     std::vector<Def> d = {
         fw("move", "tumble_rpm", &F::tumbleRpm, 500, 5000, 50, "rpm", "Wheel speed for a tumble (the threshold is ~2050 rpm at 150 Nm brake torque)"),
         fw("move", "coast_time", &F::coastTime, 0, 3, 0.05, "s", "Time at speed before braking"),
+        fwBool("move", "respin", &F::respin,
+               "Spin the tumble wheel up again during the tumble, the same way: softer landing, and the next tumble that way only needs the brake"),
+        fw("move", "respin_angle", &F::respinAngle, 0, 90, 1, "deg", "Respin: from this angle of the tumble on (45: the COM is over the edge; earlier can stop the tumble)"),
+        fw("move", "respin_hold", &F::respinHold, 0, 60, 0.5, "s", "Respin: how long the wheel stays at speed afterwards, waiting for the next tumble (0: until another move)"),
         fw("move", "idle_rpm", &F::idleRpm, 0, 3000, 50, "rpm",
            "Wheel speed between moves (0: braked). A move spins the wheels it doesn't use down first: their momentum would turn the tumbling box"),
         fw("move", "twist_rpm", &F::twistRpm, 200, 4000, 50, "rpm", "Wheel speed for a twist in place (1600: ~45 degrees at mu 0.9)"),
