@@ -2,12 +2,13 @@
 # dnf install SDL3-devel / in an MSYS2 UCRT64 shell: pacman -S mingw-w64-ucrt-x86_64-{gcc,sdl3,pkgconf} make).
 # Shares Dear ImGui and the 3D view (DroidView) with Monaco Deck, and the transport options with the
 # Monaco host tools. The droids are plugins (include/BBSimPlugin.h), built into droids/.
-#   make            build MonacoSimulator, the droid plugins (droids/do, droids/bb8) and the batch tools (on macOS
+#   make            build MonacoSimulator, the droid plugins (droids/do, droids/bb8, droids/boxdroid) and the batch tools (on macOS
 #                   also "Monaco Simulator.app", the app bundle with icon, plugins and models)
 #   make app        just the app bundle (macOS)
 #   make STATIC=1   release build: SDL3 linked in (on Linux and Windows also the C++ runtime)
-#   make check      the C++ ports against the browser simulations' cores (test/expected*.csv), and Monaco Deck
-#                   (headless) pairing with and driving the simulator (headless) over loopback, D-O and BB-8
+#   make check      the C++ ports against the browser simulations' cores (test/expected*.csv), BoxDroid against
+#                   the MuJoCo study's results, and Monaco Deck
+#                   (headless) pairing with and driving the simulator (headless) over loopback, all three droids
 #   make reference  regenerate test/expected*.csv from reference/*.js (needs jsc on macOS, or node)
 #   make clean
 APP      := MonacoSimulator
@@ -51,10 +52,11 @@ PLUGFLAGS:= -shared
 PLUGCXX  := -fPIC
 endif
 PLUGCXX  += -std=gnu++17 -O2 -g -Wall -Wno-unused -fvisibility=hidden -Iinclude -Icore
-PLUGINS  := droids/do.$(PLUGEXT) droids/bb8.$(PLUGEXT)
+PLUGINS  := droids/do.$(PLUGEXT) droids/bb8.$(PLUGEXT) droids/boxdroid.$(PLUGEXT)
 CORESRC  := core/Course.cpp
 DOSRC    := plugins/do/DOSim.cpp plugins/do/DOPlugin.cpp
 BB8SRC   := plugins/bb8/BB8Sim.cpp plugins/bb8/BB8Plugin.cpp
+BOXSRC   := plugins/boxdroid/BoxSim.cpp plugins/boxdroid/BoxPlugin.cpp
 TOOLSBIN := bbr_simrun$(EXE) $(BUILD)/bb8_robustness$(EXE)
 
 LIBSRC   := $(shell find $(LIB) -name '*.cpp') $(HOST)/arduino_host.cpp
@@ -129,6 +131,10 @@ droids/bb8.$(PLUGEXT): $(BB8SRC) plugins/bb8/BB8Sim.h include/BBSimPlugin.h core
 	@mkdir -p droids
 	$(CXX) $(PLUGCXX) $(PLUGFLAGS) -Iplugins/bb8 $(BB8SRC) -o $@
 
+droids/boxdroid.$(PLUGEXT): $(BOXSRC) plugins/boxdroid/BoxSim.h include/BBSimPlugin.h core/PluginSupport.h core/Terrain.h Makefile
+	@mkdir -p droids
+	$(CXX) $(PLUGCXX) $(PLUGFLAGS) -Iplugins/boxdroid $(BOXSRC) -o $@
+
 # Batch tools: load the plugins, no BBRemotes, no SDL
 bbr_simrun$(EXE): tools/simrun.cpp core/SimPlugin.cpp core/SimPlugin.h core/Course.cpp include/BBSimPlugin.h Makefile
 	$(CXX) $(PLUGCXX) -o $@ tools/simrun.cpp core/SimPlugin.cpp core/Course.cpp -lpthread $(filter -ldl,$(LDFLAGS)) $(STATIC_LDFLAGS)
@@ -154,19 +160,24 @@ $(BUILD)/bb8sim_check$(EXE): test/bb8sim_check.cpp plugins/bb8/BB8Sim.cpp plugin
 	@mkdir -p $(BUILD)
 	$(CXX) -std=gnu++17 -O2 -Wall -Icore -Iplugins/bb8 -o $@ test/bb8sim_check.cpp plugins/bb8/BB8Sim.cpp core/Course.cpp
 
-check: all $(BUILD)/dosim_check$(EXE) $(BUILD)/bb8sim_check$(EXE)
+$(BUILD)/boxsim_check$(EXE): test/boxsim_check.cpp plugins/boxdroid/BoxSim.cpp plugins/boxdroid/BoxSim.h
+	@mkdir -p $(BUILD)
+	$(CXX) -std=gnu++17 -O2 -Wall -Wno-unused -Icore -Iplugins/boxdroid -o $@ test/boxsim_check.cpp plugins/boxdroid/BoxSim.cpp
+
+check: all $(BUILD)/dosim_check$(EXE) $(BUILD)/bb8sim_check$(EXE) $(BUILD)/boxsim_check$(EXE)
 	@./$(BUILD)/dosim_check test/expected.csv
 	@./$(BUILD)/dosim_check --course test/expected_course.csv
 	@./$(BUILD)/bb8sim_check flat test/expected_bb8.csv
 	@./$(BUILD)/bb8sim_check autopos test/expected_bb8_autopos.csv
 	@./$(BUILD)/bb8sim_check course test/expected_bb8_course.csv
+	@./$(BUILD)/boxsim_check
 	@# (tr: Windows writes CRLF line ends to a redirected stdout)
 	@./$(BUILD)/bb8_robustness | tr -d '\r' > $(BUILD)/robustness.txt && diff $(BUILD)/robustness.txt test/expected_bb8_robustness.txt > $(BUILD)/robustness.diff \
 	  && echo "bb8 robustness sweep: same as the browser simulation's" \
 	  || (echo "bb8 robustness sweep FAILED (differs from test/expected_bb8_robustness.txt):"; cat $(BUILD)/robustness.diff; exit 1)
-	@./bbr_simrun do --list > /dev/null && ./bbr_simrun bb8 --list > /dev/null && echo "plugin parameter names: valid" || (echo "plugin parameter names FAILED (bbr_simrun <droid> --list)"; exit 1)
+	@./bbr_simrun do --list > /dev/null && ./bbr_simrun bb8 --list > /dev/null && ./bbr_simrun boxdroid --list > /dev/null && echo "plugin parameter names: valid" || (echo "plugin parameter names FAILED (bbr_simrun <droid> --list)"; exit 1)
 	@$(MAKE) -s -C $(TX) MonacoDeck$(EXE)
-	@for droid in do bb8; do \
+	@for droid in do bb8 boxdroid; do \
 	  mkdir -p $(BUILD)/check && rm -f $(BUILD)/check/pairing_*; \
 	  ./$(APP) --droid $$droid --headless --loopback --data-dir $(BUILD)/check --name SimCheck --password check-password --seconds 9 > $(BUILD)/sim.log 2>&1 & simpid=$$!; \
 	  sleep 1; BBR_UDP_IF=127.0.0.1 $(TX)/MonacoDeck --headless --loopback --password check-password --pair SimCheck --seconds 6 > $(BUILD)/tx.log 2>&1; tx=$$?; \
