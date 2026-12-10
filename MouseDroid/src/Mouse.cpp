@@ -41,6 +41,11 @@ Result Mouse::initialize() {
         return RES_SUBSYS_HW_DEPENDENCY_MISSING;
     }
 
+    ActionRegistry& a = ActionRegistry::global();
+    a.group("Mouse").addTrigger("Trigger", [this]() { Serial.printf("Trigger pressed\n"); });
+    a.group("Mouse").addToggle("Toggle", [this](bool open) { Serial.printf("Toggle pressed: %s\n", (open ? "ON" : "OFF")); });
+    a.group("Mouse").addHold("Hold", [this](bool pressed) { Serial.printf("Hold pressed: %s\n", (pressed ? "YES" : "NO")); });
+
     // 2. The droid's inputs, each with its default mix: which remote axis drives it, and how. The standard names
     //    (INPUT_NAME_SPEED, ...) tell the library these are drive inputs: they only follow the stick once it has
     //    been centered after boot or a lost link, so the droid never drives off with a deflected stick. (Other

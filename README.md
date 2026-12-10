@@ -6,7 +6,16 @@ Hardware concept, layout and realization by Felix Beyer, software concept and re
 
 *Please note that this is work in progress.*
 
-*2024 work has been prioritizing D-O, and the results look very promising, as the videos in this playlist show. https://www.youtube.com/playlist?list=PLQXuN0SWfVLk_Lird5GfVPj6_yB7YLnPW*
+You will find code of varying maturity here. Please refer to the following table.
+
+| Code       | Maturity | Star Wars Droid | Comments |
+|------------|----------|-----------------|----------|
+| DODroid    | High     | D-O             | Used by a couple dozen builders around the globe. Well tested, but outdated. BOM and hardware available. |
+| NewDODroid | High     | D-O             | Used only by myself, but since >1 year. Well tested and up to date. BOM and hardware available.      |
+| MouseDroid | High     | MSE-6           | This is a very simple droid: Throttle, steering, sound. Well tested and up to date. BOM available. |
+| BB8Droid   | Low      | BB-8            | Current work in progress. Probably useless for others because at the moment specialized to our own drive system, which isn't for sale. |
+| K2Droid    | Low      | K-2              | Scratch pad for ideas for a K-2 bust.                                                                                                  |
+| Remote     | High     | n/a   | Old but working code for the Monaco remotes. Superseded by http://github.com/bjoerngiesler/BBRemotes.                                  |
 
 *Work on BB-8 is on hold until D-O software is finished, at which point the improvements will be ported over.*
 
