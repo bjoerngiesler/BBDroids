@@ -6,7 +6,10 @@ The simulator is meant for tuning first: controller gains in simulation, and fit
 
 In the window, the simulation runs on its own thread in real time (1 ms physics steps, firmware at 100 Hz), independent of the drawing.
 
+It lives here, next to the droids it simulates, and builds against [BBRemotes](https://github.com/bjoerngiesler/BBRemotes) -- the Monaco library, Monaco Deck's 3D view and ImGui, the host tools and the droid models -- from a checkout next to BBDroids (`make BBREMOTES=<path>` for another place). Ready-built packages for macOS, Linux and Windows: Actions, the latest "Simulator" run, Artifacts.
+
 ```
+git clone https://github.com/bjoerngiesler/BBRemotes ../../BBRemotes   # once, if it isn't there yet
 make                        # needs SDL3: brew install sdl3 / dnf install SDL3-devel
 ./MonacoSimulator           # D-O; remotes on Wi-Fi (UDP on the LAN)
 ./MonacoSimulator --droid bb8
@@ -27,7 +30,7 @@ Then search for **"DOSim"** (or **"BB8Sim"**, **"BoxSim"**) from a remote or Mon
 - **Droid parameters** (tab of the same name): the firmware's parameters -- speeds, controller gains, head animation. A configurator sees and changes them over Monaco as on the droid (Monaco Deck's Parameters tab), and "Save on droid" keeps them (`params_<droid>_<group>.par`). Names as in the firmware; those longer than the registry's 17 characters are shortened (their help texts give the firmware's names), a proposal for when the firmware moves to the registry. Parameters the simulation doesn't model (servo offsets, aerials, servo directions) are there too, greyed out, so the list matches the droid.
 - **Physics** (tab): masses, inertias, friction, motor and servo figures, sensor signs and a few firmware constants -- for BB-8 also the browser simulation's experiments that aren't in the firmware. Private to the simulator: not visible over Monaco. "Save" keeps them in `physics_<droid>.txt`.
 - **Extended telemetry:** the droid's channels (ROS REP-103: x forward, y left, z up, radians, metres) that a configurator queries and subscribes to -- Monaco Deck's Telemetry tab shows them. `bbr_simrun <droid> --list` lists them.
-- **Model:** the droid's URDF model ([`apps/models/DO`](../models/DO/), [`apps/models/BB8`](../models/BB8/), [`apps/models/BoxDroid`](../models/BoxDroid/)), animated from the simulator's own telemetry channels through the model's bindings -- the same way Monaco Deck animates it from the stream. `--urdf <file>` loads another URDF model, `--model <file>` an OBJ or STL file (unarticulated), and for D-O `--simple-model` the older built-in shapes.
+- **Model:** the droid's URDF model (BBRemotes [`apps/models/DO`](https://github.com/bjoerngiesler/BBRemotes/tree/main/apps/models/DO), [`apps/models/BB8`](https://github.com/bjoerngiesler/BBRemotes/tree/main/apps/models/BB8), [`apps/models/BoxDroid`](https://github.com/bjoerngiesler/BBRemotes/tree/main/apps/models/BoxDroid); `make` links them in as `models`), animated from the simulator's own telemetry channels through the model's bindings -- the same way Monaco Deck animates it from the stream. `--urdf <file>` loads another URDF model, `--model <file>` an OBJ or STL file (unarticulated), and for D-O `--simple-model` the older built-in shapes.
 
 ### D-O
 
@@ -39,13 +42,13 @@ As BB8Droid (BB8Config.h), with the firmware's defaults -- where the browser sim
 
 ### BoxDroid
 
-The concept from BBDroids `BoxDroid`: a cube with rounded edges that tumbles over its edges on three flywheels (BLDC motors spin them up, hydraulic brakes stop them -- the Cubli principle), and its MuJoCo study's controllers. There is no firmware yet, so the inputs and parameter names are the plugin's, as a proposal:
+The concept in [`BoxDroid`](../BoxDroid/): a cube with rounded edges that tumbles over its edges on three flywheels (BLDC motors spin them up, hydraulic brakes stop them -- the Cubli principle), and its MuJoCo study's controllers. There is no firmware yet, so the inputs and parameter names are the plugin's, as a proposal:
 
 - **Inputs:** `tumble_fwd` / `tumble_side` (primary stick): held past `stick_threshold` for `stick_hold`, the box tumbles that way, relative to its heading (W/S, A/D); `twist` (secondary stick, horizontal; Q/E): it twists in place, + = right; `balance` (button 1): balance on the edge or corner it stands on, a press toggles it; `waddle` (button 2): waddle forward ("fridge walking") while held; `stop` (button 3): wheels down, brakes on. The keyboard has no buttons: the Drive tab has balance and waddle switches, and "Start on" (face, edge, corner; changing it restarts) -- on an edge or a corner it balances from the start.
 - **Droid parameters:** groups `move` (`tumble_rpm`, `coast_time`, `twist_rpm`, `respin`, `respin_angle`, `respin_hold`: the tumble wheel spun up again during the tumble, `idle_rpm`: the wheels' speed between moves, 0 = braked), `balance` (`bal_kp`, `bal_kd`, `bal_kh`, `fall_angle`), `waddle` and `input`.
 - **Physics:** the box (edge length, radius of edges and corners, shell mass and inertia), the flywheels (mass, radius, inertia factor, offset from the centre, bearing friction), battery mass and offset, motors (torque, no-load speed = the wheels' top speed), brakes (torque in Nm, pressure lag and dead time), the ground (friction, contact stiffness and damping, contact points per face).
 - **Telemetry:** 24 channels in groups `base` (the box's centre over ground, gyro heading), `pose` (the model's joints, see below), `body`, `wheel` (speeds, motor and brake torques per wheel) and `ctrl` (phase, tumbles, contacts, normal force). The plot shows the three wheels' speeds.
-- **Model:** [`apps/models/BoxDroid`](../models/BoxDroid/), the default size (0.55 m, 71.5 mm radius; its `make_model.py` makes other sizes). Its orientation joints (yaw, roll, pitch) can't show a tumble sideways -- roll 90 degrees is their singularity -- so the `pose` channels give the orientation reduced by the cube's symmetry: of the 24 orientations that look the same, the one with the face nearest the top up. The flywheels aren't drawn for that reason.
+- **Model:** BBRemotes [`apps/models/BoxDroid`](https://github.com/bjoerngiesler/BBRemotes/tree/main/apps/models/BoxDroid), the default size (0.55 m, 71.5 mm radius; its `make_model.py` makes other sizes). Its orientation joints (yaw, roll, pitch) can't show a tumble sideways -- roll 90 degrees is their singularity -- so the `pose` channels give the orientation reduced by the cube's symmetry: of the 24 orientations that look the same, the one with the face nearest the top up. The flywheels aren't drawn for that reason.
 
 It says it's a droid of unknown type (none of BBRTypes' fits) with the model `BoxDroid`. Flat floor only: the obstacle course draws, but doesn't tip it.
 
@@ -69,7 +72,7 @@ Because the interface is plain C, other languages can load the plugins directly,
 
 The inputs file has a header `t,<input>,...` (and optionally `drive` with 0/1) and one row per change, with the values the remote's mixes give. That is also the format for replaying what a remote sent to the real droid, to compare the simulation with its recorded telemetry -- the channels have the droid's names.
 
-`build/bb8_robustness` is BB8Droid's roll stability sweep (BBDroids `BB8Droid/sim/README.md`, section 3.7) on the plugin: 594 runs per parameter set over speeds, mass variants and disturbances, on all cores -- about 3 s, where the browser version takes about 40 s. Its source ([`tools/bb8_robustness.cpp`](tools/bb8_robustness.cpp)) is an example of tuning code against the plugin interface.
+`build/bb8_robustness` is BB8Droid's roll stability sweep ([`BB8Droid/sim/README.md`](../BB8Droid/sim/README.md), section 3.7) on the plugin: 594 runs per parameter set over speeds, mass variants and disturbances, on all cores -- about 3 s, where the browser version takes about 40 s. Its source ([`tools/bb8_robustness.cpp`](tools/bb8_robustness.cpp)) is an example of tuning code against the plugin interface.
 
 ## The simulation
 
@@ -84,7 +87,7 @@ The simulator doesn't use a physics engine such as MuJoCo, Bullet or ODE. The dr
 
 Masses and geometry come from the CAD (JamesB D-OEvo V3) where possible; inertias and friction are estimates (see [`plugins/do/DOSim.h`](plugins/do/DOSim.h) and the Physics tab). They are the parameters that sim2real is meant to fit.
 
-BB-8's ([`plugins/bb8/BB8Sim.cpp`](plugins/bb8/BB8Sim.cpp)) is a port of the BB-8 browser simulation's core (BBDroids `BB8Droid/sim/sim.js`, whose README explains the model and the findings from it):
+BB-8's ([`plugins/bb8/BB8Sim.cpp`](plugins/bb8/BB8Sim.cpp)) is a port of the BB-8 browser simulation's core ([`BB8Droid/sim/sim.js`](../BB8Droid/sim/sim.js), whose README explains the model and the findings from it):
 
 - **Pitch and roll:** two planar models with 3 degrees of freedom each: the sphere's position (rolling without slip), the pendulum below the sphere's centre, the head above it. Integrated with RK4 at 1 ms.
 - **Cornering:** the yaw rate from the axle's lean, the centrifugal force in the roll plane.
@@ -119,7 +122,7 @@ BoxDroid can't be done in planes: it tumbles, lands, slides and balances on corn
 - **Actuators:** motors torque-limited down to zero at their no-load speed; brakes as friction clutches up to their torque, with optional pressure lag and dead time.
 - **Controller (1 kHz):** the MuJoCo study's tumble, twist, corner balance and waddle controllers.
 
-Checked against the MuJoCo study (BBDroids `BoxDroid/sim`, `docs/simulation-results.md`) by `build/boxsim_check -v`:
+Checked against the MuJoCo study ([`BoxDroid/sim`](../BoxDroid/sim), [`docs/simulation-results.md`](../BoxDroid/docs/simulation-results.md)) by `build/boxsim_check -v`:
 
 | | BoxSim | MuJoCo |
 |---|---|---|

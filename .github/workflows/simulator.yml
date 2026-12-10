@@ -1,0 +1,253 @@
+# Builds Monaco Simulator (Simulator/) for macOS (universal: Apple silicon and Intel), Linux (x86_64) and Windows
+# (x86_64), runs its checks (the droid cores against their references, Monaco Deck pairing with it headless), and packs
+# monaco-simulator-macos-universal.zip, monaco-simulator-linux-x86_64.tar.gz and monaco-simulator-windows-x86_64.zip,
+# downloadable from the run's page (Actions -> the run -> Artifacts).
+#
+# The Simulator builds against BBRemotes (the Monaco library, Monaco Deck's 3D view and ImGui, the host tools, the droid
+# models): its main branch, checked out next to this repository as the Makefile expects (../../BBRemotes from
+# Simulator/). A change in BBRemotes doesn't start a run here: start one by hand (Run workflow) to pick it up.
+#
+# Static builds as BBRemotes' own (its .github/workflows/build.yml): SDL3 linked in, on Linux and Windows also the C++
+# runtime; macOS 11 and newer, signed ad hoc; Windows 10 and newer, not signed.
+name: Simulator
+
+on:
+  push:
+    branches: [main]
+    paths: ['Simulator/**', '.github/workflows/simulator.yml']
+  pull_request:
+    paths: ['Simulator/**', '.github/workflows/simulator.yml']
+  workflow_dispatch:
+
+jobs:
+  macos:
+    # GitHub's hosted Mac: the self-hosted one (BBRemotes scripts/setup_mac_runner.sh) is registered for BBRemotes only
+    runs-on: macos-latest
+    env:
+      SDL_BRANCH: release-3.4.x
+      MACOSX_DEPLOYMENT_TARGET: '11.0'
+      PKG_CONFIG_PATH: ${{ github.workspace }}/sdl3/lib/pkgconfig
+      CXX_UNIVERSAL: c++ -arch arm64 -arch x86_64
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: BBDroids
+      - uses: actions/checkout@v4
+        with:
+          repository: bjoerngiesler/BBRemotes
+          path: BBRemotes
+
+      - name: SDL3 version
+        id: sdl
+        run: echo "sha=$(git ls-remote https://github.com/libsdl-org/SDL.git refs/heads/$SDL_BRANCH | cut -f1)" >> "$GITHUB_OUTPUT"
+
+      - name: SDL3 from the cache
+        id: sdlcache
+        uses: actions/cache@v4
+        with:
+          path: ${{ github.workspace }}/sdl3
+          key: sdl3-static-macos11-universal-${{ steps.sdl.outputs.sha }}
+
+      - name: SDL3 (static library, arm64 and x86_64)
+        if: steps.sdlcache.outputs.cache-hit != 'true'
+        run: |
+          git clone --depth 1 --branch "$SDL_BRANCH" https://github.com/libsdl-org/SDL.git sdl
+          cmake -S sdl -B sdl/build -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$GITHUB_WORKSPACE/sdl3" \
+            -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64" -DSDL_SHARED=OFF -DSDL_STATIC=ON -DSDL_TESTS=OFF -DSDL_EXAMPLES=OFF
+          cmake --build sdl/build --parallel
+          cmake --install sdl/build
+
+      - name: Simulator
+        run: make -C BBDroids/Simulator STATIC=1 CXX="$CXX_UNIVERSAL" -j4
+
+      - name: Checks
+        run: make -C BBDroids/Simulator check STATIC=1 CXX="$CXX_UNIVERSAL"
+
+      - name: Test logs (on failure)
+        if: failure()
+        run: for f in BBDroids/Simulator/build/*.log; do if [ -f "$f" ]; then echo "=== $f"; cat "$f"; fi; done
+
+      - name: Package
+        run: |
+          d=monaco-simulator-macos-universal
+          mkdir -p $d
+          cp -R "BBDroids/Simulator/Monaco Simulator.app" BBDroids/Simulator/bbr_simrun $d/
+          mkdir -p $d/droids && cp BBDroids/Simulator/droids/*.dylib $d/droids/   # for bbr_simrun (the app has its own)
+          cat > $d/README-macOS.txt <<'EOF'
+          Monaco Simulator for macOS 11 or newer, Apple silicon and Intel: D-O, BB-8 and BoxDroid, simulated.
+
+          The app is not signed with an Apple Developer ID, so macOS refuses to open it the first time
+          ("Apple could not verify ..."). To open it anyway:
+            - Try to open it once and close the message.
+            - System Settings > Privacy & Security, scroll down: "Monaco Simulator" was blocked -> Open Anyway.
+          Or, in Terminal, in this folder:  xattr -dr com.apple.quarantine .
+
+          The app starts D-O. Another droid, in Terminal:
+            "Monaco Simulator.app/Contents/MacOS/MonacoSimulator" --droid boxdroid      (or bb8; --help lists all options)
+          Batch runs without a window: ./bbr_simrun boxdroid --list
+          EOF
+          echo "Built from BBDroids $GITHUB_SHA, BBRemotes $(git -C BBRemotes rev-parse HEAD), on $(date -u +%Y-%m-%d)" > $d/VERSION.txt
+          for b in $d/"Monaco Simulator.app"/Contents/MacOS/MonacoSimulator $d/bbr_simrun; do echo "$b: $(lipo -archs "$b")"; otool -L "$b" | tail -n +2; done
+          codesign -v --deep $d/*.app
+          ditto -c -k --norsrc --keepParent $d $d.zip
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: monaco-simulator-macos-universal
+          path: monaco-simulator-macos-universal.zip
+
+  linux:
+    runs-on: ubuntu-22.04
+    env:
+      SDL_BRANCH: release-3.4.x
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: BBDroids
+      - uses: actions/checkout@v4
+        with:
+          repository: bjoerngiesler/BBRemotes
+          path: BBRemotes
+
+      - name: Build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build pkg-config xxd libsystemd-dev \
+            libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxfixes-dev libxss-dev libxtst-dev \
+            libxkbcommon-dev libwayland-dev libegl1-mesa-dev libgl1-mesa-dev libgles2-mesa-dev libdrm-dev libgbm-dev \
+            libpulse-dev libpipewire-0.3-dev libasound2-dev libudev-dev libdbus-1-dev
+
+      - name: SDL3 version
+        id: sdl
+        run: echo "sha=$(git ls-remote https://github.com/libsdl-org/SDL.git refs/heads/$SDL_BRANCH | cut -f1)" >> "$GITHUB_OUTPUT"
+
+      - name: SDL3 from the cache
+        id: sdlcache
+        uses: actions/cache@v4
+        with:
+          path: ~/sdl3
+          key: sdl3-static-ubuntu22-${{ steps.sdl.outputs.sha }}
+
+      - name: SDL3 (static library)
+        if: steps.sdlcache.outputs.cache-hit != 'true'
+        run: |
+          git clone --depth 1 --branch "$SDL_BRANCH" https://github.com/libsdl-org/SDL.git sdl
+          cmake -S sdl -B sdl/build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$HOME/sdl3" \
+            -DSDL_SHARED=OFF -DSDL_STATIC=ON -DSDL_TESTS=OFF -DSDL_EXAMPLES=OFF -DCMAKE_POSITION_INDEPENDENT_CODE=ON
+          cmake --build sdl/build
+          cmake --install sdl/build
+
+      - name: Simulator
+        run: PKG_CONFIG_PATH="$HOME/sdl3/lib/pkgconfig" make -C BBDroids/Simulator STATIC=1 -j4
+
+      - name: Checks
+        run: PKG_CONFIG_PATH="$HOME/sdl3/lib/pkgconfig" make -C BBDroids/Simulator check STATIC=1
+
+      - name: Test logs (on failure)
+        if: failure()
+        run: for f in BBDroids/Simulator/build/*.log; do if [ -f "$f" ]; then echo "=== $f"; cat "$f"; fi; done
+
+      - name: Package
+        run: |
+          d=monaco-simulator-linux-x86_64
+          mkdir -p $d/droids $d/models
+          cp BBDroids/Simulator/MonacoSimulator BBDroids/Simulator/bbr_simrun $d/
+          cp BBDroids/Simulator/droids/*.so $d/droids/   # the droids (plugins), found next to the program
+          for m in BBRemotes/apps/models/*; do if [ -f $m/model.urdf ]; then cp -r $m $d/models/; fi; done; rm -f $d/models/*/*.py
+          echo "Built from BBDroids $GITHUB_SHA, BBRemotes $(git -C BBRemotes rev-parse HEAD), on $(date -u +%Y-%m-%d)" > $d/VERSION.txt
+          echo "--- what the program needs at run time:"; ldd $d/MonacoSimulator
+          tar czf $d.tar.gz $d
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: monaco-simulator-linux-x86_64
+          path: monaco-simulator-linux-x86_64.tar.gz
+
+  windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: msys2 {0}
+    env:
+      SDL_BRANCH: release-3.4.x
+    steps:
+      # LF line ends, as on the other systems: the checks compare text files
+      - run: git config --global core.autocrlf false
+        shell: pwsh
+      - uses: actions/checkout@v4
+        with:
+          path: BBDroids
+      - uses: actions/checkout@v4
+        with:
+          repository: bjoerngiesler/BBRemotes
+          path: BBRemotes
+          fetch-depth: 0   # git describe: Monaco Deck's version (the check builds it)
+
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: >-
+            make git diffutils vim zip
+            mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-cmake mingw-w64-ucrt-x86_64-ninja mingw-w64-ucrt-x86_64-pkgconf
+
+      - name: SDL3 version
+        id: sdl
+        run: echo "sha=$(git ls-remote https://github.com/libsdl-org/SDL.git refs/heads/$SDL_BRANCH | cut -f1)" >> "$GITHUB_OUTPUT"
+
+      - name: SDL3 from the cache
+        id: sdlcache
+        uses: actions/cache@v4
+        with:
+          path: D:/sdl3
+          key: sdl3-static-ucrt64-${{ steps.sdl.outputs.sha }}
+
+      - name: SDL3 (static library)
+        if: steps.sdlcache.outputs.cache-hit != 'true'
+        run: |
+          git clone --depth 1 --branch "$SDL_BRANCH" https://github.com/libsdl-org/SDL.git ../sdl
+          cmake -S ../sdl -B ../sdl/build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=D:/sdl3 \
+            -DSDL_SHARED=OFF -DSDL_STATIC=ON -DSDL_TESTS=OFF -DSDL_EXAMPLES=OFF
+          cmake --build ../sdl/build
+          cmake --install ../sdl/build
+
+      - name: Simulator
+        run: PKG_CONFIG_PATH=/d/sdl3/lib/pkgconfig make -C BBDroids/Simulator STATIC=1 -j4
+
+      - name: Checks
+        run: PKG_CONFIG_PATH=/d/sdl3/lib/pkgconfig make -C BBDroids/Simulator check STATIC=1
+
+      - name: Test logs (on failure)
+        if: failure()
+        run: for f in BBDroids/Simulator/build/*.log; do if [ -f "$f" ]; then echo "=== $f"; cat "$f"; fi; done
+
+      - name: Package
+        run: |
+          d=monaco-simulator-windows-x86_64
+          mkdir -p $d/droids $d/models
+          cp BBDroids/Simulator/MonacoSimulator.exe BBDroids/Simulator/bbr_simrun.exe $d/
+          cp BBDroids/Simulator/droids/*.dll $d/droids/
+          strip $d/*.exe $d/droids/*.dll   # without the debug symbols: a fraction of the size
+          for m in BBRemotes/apps/models/*; do if [ -f $m/model.urdf ]; then cp -r $m $d/models/; fi; done; rm -f $d/models/*/*.py
+          cat > $d/README-Windows.txt <<'EOF'
+          Monaco Simulator for Windows 10 and 11 (64-bit): D-O, BB-8 and BoxDroid, simulated.
+
+          Unpack the whole folder and start MonacoSimulator.exe from it (D-O; MonacoSimulator.exe --droid boxdroid or
+          --droid bb8 for the others): the droid models (models) and the simulated droids (droids) have to stay next to
+          the program.
+
+          The program is not signed, so Windows SmartScreen may stop it the first time ("Windows protected your PC"):
+          click "More info", then "Run anyway". When Windows Firewall asks, allow access on private networks: remotes and
+          Monaco Deck talk to the Simulator over the local network (UDP).
+          EOF
+          sed -i 's/$/\r/' $d/README-Windows.txt   # Notepad-friendly line ends
+          echo "Built from BBDroids $GITHUB_SHA, BBRemotes $(git -C BBRemotes rev-parse HEAD), on $(date -u +%Y-%m-%d)" > $d/VERSION.txt
+          echo "--- DLLs the programs need (only Windows' own):"
+          for b in $d/*.exe $d/droids/*.dll; do echo "$b: $(objdump -p "$b" | awk '/DLL Name/ {printf "%s ", $3}')"; done
+          windres -i $d/MonacoSimulator.exe -O rc 2>/dev/null | grep -q activeCodePage && echo "UTF-8 manifest: yes" || { echo "UTF-8 manifest: NO"; exit 1; }
+          zip -qr $d.zip $d
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: monaco-simulator-windows-x86_64
+          path: monaco-simulator-windows-x86_64.zip

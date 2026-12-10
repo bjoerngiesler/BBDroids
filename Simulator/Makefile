@@ -1,7 +1,7 @@
-# BBRemotes Simulator -- simulated droids (macOS, Linux and Windows; SDL3 required: brew install sdl3 /
+# Monaco Simulator -- simulated BBDroids droids (macOS, Linux and Windows; SDL3 required: brew install sdl3 /
 # dnf install SDL3-devel / in an MSYS2 UCRT64 shell: pacman -S mingw-w64-ucrt-x86_64-{gcc,sdl3,pkgconf} make).
-# Shares Dear ImGui and the 3D view (DroidView) with Monaco Deck, and the transport options with the
-# Monaco host tools. The droids are plugins (include/BBSimPlugin.h), built into droids/.
+# Needs a BBRemotes checkout (BBREMOTES, below): shares Dear ImGui and the 3D view (DroidView) with Monaco Deck,
+# and the transport options with the Monaco host tools. The droids are plugins (include/BBSimPlugin.h), built into droids/.
 #   make            build MonacoSimulator, the droid plugins (droids/do, droids/bb8, droids/boxdroid) and the batch tools (on macOS
 #                   also "Monaco Simulator.app", the app bundle with icon, plugins and models)
 #   make app        just the app bundle (macOS)
@@ -13,11 +13,19 @@
 #   make clean
 APP      := MonacoSimulator
 BUNDLE   := Monaco Simulator
-LIB      := ../../src
-HOST     := ../../host
-TX       := ../MonacoDeck
+# BBRemotes (the Monaco library, the host layer, Monaco Deck's 3D view and ImGui, the host tools, the droid models):
+# a checkout next to BBDroids by default, or BBREMOTES=<path> (relative to this folder, or absolute without spaces)
+BBREMOTES ?= ../../BBRemotes
+ifeq ($(wildcard $(BBREMOTES)/src/BBRConfig.h),)
+$(error BBRemotes not found at $(BBREMOTES): clone github.com/bjoerngiesler/BBRemotes next to BBDroids, or make BBREMOTES=<path>)
+endif
+LIB      := $(BBREMOTES)/src
+HOST     := $(BBREMOTES)/host
+TX       := $(BBREMOTES)/apps/MonacoDeck
+MODELS   := $(BBREMOTES)/apps/models
+BUNDLER  := $(BBREMOTES)/apps/tools/make_app_bundle.sh
 IMGUI    := $(TX)/third_party/imgui
-TOOLS    := ../MonacoHostTools
+TOOLS    := $(BBREMOTES)/apps/MonacoHostTools
 BUILD    := build
 CXX      ?= c++
 include $(HOST)/platform.mk
@@ -62,7 +70,7 @@ TOOLSBIN := bbr_simrun$(EXE) $(BUILD)/bb8_robustness$(EXE)
 LIBSRC   := $(shell find $(LIB) -name '*.cpp') $(HOST)/arduino_host.cpp
 IMGUISRC := imgui.cpp imgui_draw.cpp imgui_tables.cpp imgui_widgets.cpp backends/imgui_impl_sdl3.cpp backends/imgui_impl_sdlrenderer3.cpp
 APPSRC   := src/main.cpp src/SimLink.cpp src/SimParams.cpp src/SimTelemetry.cpp core/SimPlugin.cpp core/Course.cpp
-OBJ      := $(patsubst ../../%.cpp,$(BUILD)/bbr/%.o,$(LIBSRC)) $(patsubst %.cpp,$(BUILD)/imgui/%.o,$(IMGUISRC)) \
+OBJ      := $(patsubst $(BBREMOTES)/%.cpp,$(BUILD)/bbr/%.o,$(LIBSRC)) $(patsubst %.cpp,$(BUILD)/imgui/%.o,$(IMGUISRC)) \
             $(patsubst %.cpp,$(BUILD)/%.o,$(APPSRC)) $(BUILD)/tx/DroidView.o $(BUILD)/tx/UrdfModel.o $(BUILD)/tx/ModelAnimator.o \
             $(BUILD)/tx/AppIcon.o
 # Bluetooth LE backend (host/platform.mk): CoreBluetooth on macOS, BlueZ on Linux, none on Windows; "make BLE=0": none
@@ -75,13 +83,18 @@ OBJ      += $(BUILD)/icon.o
 LDFLAGS  += -mwindows
 endif
 
-all: $(APP)$(EXE) $(PLUGINS) $(TOOLSBIN)
+all: $(APP)$(EXE) $(PLUGINS) $(TOOLSBIN) models
 
-$(BUILD)/bbr/%.o: ../../%.cpp Makefile
+# the droid models, for running from here (the program looks in models/ next to itself): BBRemotes' apps/models,
+# linked (copied on Windows, where MSYS2's ln copies anyway)
+models:
+	@ln -s $(BBREMOTES)/apps/models models 2>/dev/null || cp -R $(MODELS) models
+
+$(BUILD)/bbr/%.o: $(BBREMOTES)/%.cpp Makefile
 	@mkdir -p $(dir $@)
 	$(CXX) $(CXXFLAGS) -w -c $< -o $@
 
-$(BUILD)/bbr/%.o: ../../%.mm Makefile
+$(BUILD)/bbr/%.o: $(BBREMOTES)/%.mm Makefile
 	@mkdir -p $(dir $@)
 	$(CXX) $(CXXFLAGS) -fobjc-arc -w -c $< -o $@
 
@@ -106,12 +119,12 @@ ifeq ($(PLATFORM),macos)
 all: $(BUILD)/bundle.stamp
 endif
 app: $(BUILD)/bundle.stamp
-$(BUILD)/bundle.stamp: $(APP) $(PLUGINS) ../tools/make_app_bundle.sh $(TX)/assets/bavarian_builders_logo.png $(wildcard ../models/*/*)
+$(BUILD)/bundle.stamp: $(APP) $(PLUGINS) $(BUNDLER) $(TX)/assets/bavarian_builders_logo.png $(wildcard $(MODELS)/*/*)
 	@rm -rf $(BUILD)/models && mkdir -p $(BUILD)/models
-	@for d in ../models/*; do if [ -f $$d/model.urdf ]; then cp -R $$d $(BUILD)/models/; fi; done   # (no trailing / : macOS cp would copy the contents)
+	@for d in $(MODELS)/*; do if [ -f $$d/model.urdf ]; then cp -R $$d $(BUILD)/models/; fi; done   # (no trailing / : macOS cp would copy the contents)
 	@rm -f $(BUILD)/models/*/*.py
 	@rm -rf $(BUILD)/droids && mkdir -p $(BUILD)/droids && cp $(PLUGINS) $(BUILD)/droids/   # the plugins, not their .dSYM
-	@../tools/make_app_bundle.sh . "$(BUNDLE)" $(APP) org.bavarianbuilders.MonacoSimulator $(BBR_VERSION) $(TX)/assets/bavarian_builders_logo.png \
+	@$(BUNDLER) . "$(BUNDLE)" $(APP) org.bavarianbuilders.MonacoSimulator $(BBR_VERSION) $(TX)/assets/bavarian_builders_logo.png \
 	    $(BUILD)/droids=MacOS/droids $(BUILD)/models=Resources/models
 	@touch $@
 
@@ -197,7 +210,7 @@ reference:
 	@echo "test/expected*.csv and test/expected_bb8_robustness.txt regenerated from reference/*.js"
 
 clean:
-	rm -rf $(BUILD) $(APP) $(APP).exe droids bbr_simrun bbr_simrun.exe "$(BUNDLE).app"
+	rm -rf $(BUILD) $(APP) $(APP).exe droids bbr_simrun bbr_simrun.exe "$(BUNDLE).app" models
 
 -include $(shell find $(BUILD) -name '*.d' 2>/dev/null)
 
