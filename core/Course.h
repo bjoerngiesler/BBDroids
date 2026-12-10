@@ -1,4 +1,4 @@
-// The obstacle course of the browser simulations (BBDroids Arduino/BB8Droid/sim/course.js), ported 1:1:
+// The obstacle course of the browser simulations (BBDroids BB8Droid/sim/course.js), ported 1:1:
 //  - start at the origin facing +x; z to the right
 //  - slalom: 5 cones, 1.5 m apart, from x = 3 m
 //  - ramps: up 2 m, plateau 1 m, down 2 m at 5 / 10 / 12.5 / 15 % slope, 1.5 m flat in between, from x = 12 m

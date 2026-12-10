@@ -1,5 +1,5 @@
 // Runs the scripted inputs of test/bb8sim_check.cpp through the browser simulation's BB-8 core (bb8sim.js, a copy
-// of BBDroids Arduino/BB8Droid/sim/sim.js) and prints the state every 0.1 s as CSV -- the reference for the C++
+// of BBDroids BB8Droid/sim/sim.js) and prints the state every 0.1 s as CSV -- the reference for the C++
 // port (make check compares test/expected_bb8*.csv with it).
 //   jsc reference/bb8_scenario.js -- reference/bb8sim.js [autopos|course]
 //   node reference/bb8_scenario.js [autopos|course]

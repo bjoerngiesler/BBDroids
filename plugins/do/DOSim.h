@@ -1,5 +1,5 @@
 // DOSim: simulation of the D-O drive -- a 1:1 port of the browser simulation's core (reference/dosim.js, from
-// BBDroids Arduino/DODroid/sim). Keep both in step: `make check` runs the same scripted inputs through both and
+// BBDroids DODroid/sim). Keep both in step: `make check` runs the same scripted inputs through both and
 // compares the results.
 //
 //  - Planar pitch model, 3 DOF:

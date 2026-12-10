@@ -1,4 +1,4 @@
-// BB-8 roll stability sweep (BBDroids Arduino/BB8Droid/sim/README.md, section 3.7), on the BB-8 plugin: speeds x
+// BB-8 roll stability sweep (BBDroids BB8Droid/sim/README.md, section 3.7), on the BB-8 plugin: speeds x
 // mass variants x disturbances, for a few parameter sets. A case fails if the droid swings up or tips: roll servo
 // load > 80 % or |lean| > 25 degrees at any time. A port of reference/bb8_robustness.js -- the same output, so
 // `make check` compares the two -- and an example of using a droid plugin for tuning: parameters and inputs by

@@ -1,5 +1,5 @@
 // BB8Sim: simulation of the BB-8 drive -- a 1:1 port of the browser simulation's core (reference/bb8sim.js, from
-// BBDroids Arduino/BB8Droid/sim/sim.js). Keep both in step: `make check` runs the same scripted inputs through
+// BBDroids BB8Droid/sim/sim.js). Keep both in step: `make check` runs the same scripted inputs through
 // both and compares the results (test/expected_bb8*.csv); BBDroids' sim/README.md explains the model.
 //
 //  - Two decoupled planar models (pitch plane x-z, roll plane y-z), 3 DOF each:

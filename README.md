@@ -56,7 +56,7 @@ Because the interface is plain C, other languages can load the plugins directly,
 
 The inputs file has a header `t,<input>,...` (and optionally `drive` with 0/1) and one row per change, with the values the remote's mixes give. That is also the format for replaying what a remote sent to the real droid, to compare the simulation with its recorded telemetry -- the channels have the droid's names.
 
-`build/bb8_robustness` is BB8Droid's roll stability sweep (BBDroids `Arduino/BB8Droid/sim/README.md`, section 3.7) on the plugin: 594 runs per parameter set over speeds, mass variants and disturbances, on all cores -- about 3 s, where the browser version takes about 40 s. Its source ([`tools/bb8_robustness.cpp`](tools/bb8_robustness.cpp)) is an example of tuning code against the plugin interface.
+`build/bb8_robustness` is BB8Droid's roll stability sweep (BBDroids `BB8Droid/sim/README.md`, section 3.7) on the plugin: 594 runs per parameter set over speeds, mass variants and disturbances, on all cores -- about 3 s, where the browser version takes about 40 s. Its source ([`tools/bb8_robustness.cpp`](tools/bb8_robustness.cpp)) is an example of tuning code against the plugin interface.
 
 ## The simulation
 
@@ -71,7 +71,7 @@ The simulator doesn't use a physics engine such as MuJoCo, Bullet or ODE. The dr
 
 Masses and geometry come from the CAD (JamesB D-OEvo V3) where possible; inertias and friction are estimates (see [`plugins/do/DOSim.h`](plugins/do/DOSim.h) and the Physics tab). They are the parameters that sim2real is meant to fit.
 
-BB-8's ([`plugins/bb8/BB8Sim.cpp`](plugins/bb8/BB8Sim.cpp)) is a port of the BB-8 browser simulation's core (BBDroids `Arduino/BB8Droid/sim/sim.js`, whose README explains the model and the findings from it):
+BB-8's ([`plugins/bb8/BB8Sim.cpp`](plugins/bb8/BB8Sim.cpp)) is a port of the BB-8 browser simulation's core (BBDroids `BB8Droid/sim/sim.js`, whose README explains the model and the findings from it):
 
 - **Pitch and roll:** two planar models with 3 degrees of freedom each: the sphere's position (rolling without slip), the pendulum below the sphere's centre, the head above it. Integrated with RK4 at 1 ms.
 - **Cornering:** the yaw rate from the axle's lean, the centrifugal force in the roll plane.

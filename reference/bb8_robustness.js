@@ -1,6 +1,6 @@
 // Roll stability sweep (README section 3.7): speeds x mass variants x disturbances.
 // A case fails if the droid swings up or tips: roll servo load > 80% or |lean| > 25 deg at any time.
-// Usage: node reference/bb8_robustness.js, or with jsc as `make reference` does (a copy of BBDroids Arduino/BB8Droid/sim/robustness.js).
+// Usage: node reference/bb8_robustness.js, or with jsc as `make reference` does (a copy of BBDroids BB8Droid/sim/robustness.js).
 const {BB8Sim} = require('./bb8sim.js');
 
 // Drive at stick `vel` for 10 s, then stop. From t = 4 s: head and/or roll stick fully to one side for 3 s, then to the other side for 3 s.
