@@ -116,6 +116,10 @@ struct Firmware {
     double stickThreshold = 0.7; // stick deflection that starts a move
     double stickHold = 0.25;     // s   how long it must stay there
     double fallAngle = 25;       // deg balancing gives up beyond this tilt
+    double idleRpm = 0;          // wheel speed between moves, all three wheels, + about their axes (0: braked at
+                                 //     rest). A move starts its wheel from there and spins the others down to 0
+                                 //     first (their momentum would turn the tumbling box); they spin up again once
+                                 //     it has settled. Drive off or stop: all down. Not while balancing
 };
 
 //! What the remote (or keyboard) commands
@@ -182,6 +186,9 @@ private:
     void startTwist(double sign);
     bool settled(double minTime) const;
     void holdIdle();
+    bool othersStopped(int a, int b = -1) const;   //!< the wheels other than a and b at rest
+    double idleSpeed() const;    //!< rad/s: what the wheels run at between moves now
+    void brakeWheel(int k) { motorCmd[k] = 0; brakeCmd[k] = 1; }
     double spinTorque(int k, double target) const;
     void balanceTorques(bool& fell);
     int verticalAxis(double& sign) const;

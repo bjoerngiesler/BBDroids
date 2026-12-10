@@ -158,8 +158,24 @@ bool BoxSim::settled(double minTime) const {
     return t - t0_ > minTime && quietT_ > 0.25;
 }
 
+double BoxSim::idleSpeed() const {
+    return fw.idleRpm > 0 && input.driveOn && !input.stop ? fw.idleRpm / RPM : 0;
+}
+
 void BoxSim::holdIdle() {
-    for(int k = 0; k < 3; k++) { motorCmd[k] = 0; brakeCmd[k] = 1; }
+    // between moves: the idle speed (or braked); during a move, the wheels it doesn't use down to 0 with their
+    // motors, then braked -- their momentum would turn the tumbling box (gyroscopic torque, w x h)
+    double w0 = phase == IDLE ? idleSpeed() : 0;
+    for(int k = 0; k < 3; k++) {
+        if(w0 != 0) { motorCmd[k] = spinTorque(k, w0); brakeCmd[k] = 0; }
+        else if(std::fabs(wheelW[k]) > 2) { motorCmd[k] = spinTorque(k, 0); brakeCmd[k] = 0; }
+        else brakeWheel(k);
+    }
+}
+
+bool BoxSim::othersStopped(int a, int b) const {
+    for(int k = 0; k < 3; k++) if(k != a && k != b && std::fabs(wheelW[k]) > 0.3) return false;
+    return true;
 }
 
 double BoxSim::spinTorque(int k, double target) const {
@@ -253,23 +269,27 @@ void BoxSim::control(double dt) {
         brakeCmd[k_] = 0;
         motorCmd[k_] = spinTorque(k_, target_);
         if(phase == SPINUP && std::fabs(target_ - wheelW[k_]) < 0.5) { phase = COAST; t0_ = t; }
-        else if(phase == COAST && t - t0_ > fw.coastTime) { phase = BRAKE; t0_ = t; }
+        else if(phase == COAST && t - t0_ > fw.coastTime && othersStopped(k_)) { phase = BRAKE; t0_ = t; }
         break;
     case BRAKE:
+        brakeWheel(k_);
         if(std::fabs(wheelW[k_]) < 0.3) { phase = TUMBLING; t0_ = t; tumbles++; }
         break;
     case TUMBLING:
+        brakeWheel(k_);
         if(settled(0.4)) phase = IDLE;
         break;
     case TWIST_SPIN:
         brakeCmd[k_] = 0;
         motorCmd[k_] = spinTorque(k_, target_);
-        if(std::fabs(target_ - wheelW[k_]) < 0.5 && t - t0_ > 0.3) { phase = TWIST_BRAKE; t0_ = t; }
+        if(std::fabs(target_ - wheelW[k_]) < 0.5 && t - t0_ > 0.3 && othersStopped(k_)) { phase = TWIST_BRAKE; t0_ = t; }
         break;
     case TWIST_BRAKE:
+        brakeWheel(k_);
         if(std::fabs(wheelW[k_]) < 0.3) { phase = SETTLE; t0_ = t; }
         break;
     case SETTLE:
+        brakeWheel(k_);
         if(settled(0.5)) phase = IDLE;
         break;
     case BALANCE: {
@@ -304,7 +324,7 @@ void BoxSim::control(double dt) {
                 brakeCmd[k] = 0; motorCmd[k] = spinTorque(k, w);
                 ok = ok && std::fabs(w - wheelW[k]) < 0.5;
             }
-            if(ok && t - t0_ > 0.3) { wStep_ = 1; t0_ = t; }
+            if(ok && t - t0_ > 0.3 && othersStopped(wTilt_, wYaw_)) { wStep_ = 1; t0_ = t; }
             break;
         }
         case 1: {   // brake the tilt wheel: rock onto the edge; `delay` later the yaw wheel: yaw about it
@@ -313,6 +333,7 @@ void BoxSim::control(double dt) {
             moveLabel = wBraking_[wYaw_] ? "waddle: rock onto edge + yaw about it" : "waddle: rock onto edge";
             bool fin = true;
             for(int k: {wTilt_, wYaw_}) {
+                if(wBraking_[k]) brakeWheel(k);
                 if(!wBraking_[k]) { brakeCmd[k] = 0; motorCmd[k] = spinTorque(k, k == wTilt_ ? wTiltW_ : wYawW_); fin = false; }
                 else if(std::fabs(wheelW[k]) > 0.3) fin = false;
             }
@@ -320,6 +341,7 @@ void BoxSim::control(double dt) {
             break;
         }
         case 2:     // land
+            brakeWheel(wTilt_); brakeWheel(wYaw_);
             moveLabel = "waddle: land";
             if(t - t0_ > 1.2 && omegaB.norm() < 0.02) {
                 // yaw back while flat, by the gyro heading's error (calibrated: ~27 deg at 1200 rpm for mu 0.9;
@@ -333,15 +355,18 @@ void BoxSim::control(double dt) {
             }
             break;
         case 3:     // spin the vertical wheel for the yaw back
+            brakeWheel(wTilt_);
             moveLabel = "waddle: yaw back (flat)";
             brakeCmd[k_] = 0; motorCmd[k_] = spinTorque(k_, target_);
             if(std::fabs(target_ - wheelW[k_]) < 0.5 && t - t0_ > 0.3) { wStep_ = 4; t0_ = t; }
             break;
         case 4:
+            brakeWheel(wTilt_); brakeWheel(wYaw_);
             if(std::fabs(wheelW[k_]) < 0.3) { wStep_ = 5; t0_ = t; }
             break;
         case 5:
             moveLabel = "waddle: settle";
+            brakeWheel(wTilt_); brakeWheel(wYaw_);
             if(t - t0_ > 1.0 && omegaB.norm() < 0.02) {
                 waddleCycles++;
                 if(input.waddle && !stop) { wStep_ = 0; t0_ = t; }
@@ -353,8 +378,10 @@ void BoxSim::control(double dt) {
     }
     case SPINDOWN: {
         bool slow = true;
+        double w0 = idleSpeed();
         for(int k = 0; k < 3; k++) {
-            if(std::fabs(wheelW[k]) > 2) { brakeCmd[k] = 0; motorCmd[k] = spinTorque(k, 0); slow = false; }
+            if(std::fabs(wheelW[k] - w0) > 2) { brakeCmd[k] = 0; motorCmd[k] = spinTorque(k, w0); slow = false; }
+            else if(w0 != 0) { brakeCmd[k] = 0; motorCmd[k] = spinTorque(k, w0); }
         }
         if(slow && omegaB.norm() < 0.05) { phase = IDLE; t0_ = t; }
         break;
