@@ -399,16 +399,9 @@ bb::Result DODroid::stepHead() {
   if(speedSP == 0) accelSP = 0;
 
   if(servosOK_ /*&& headIsOn_*/) {
-    float nod;
-    if(HEAD_COUNTERWEIGHT == false) {
-      nod = params_.faNeckIMUAccel*ax + params_.faNeckSPAccel*accelSP + params_.faNeckSpeed*speed;
-      if(speedSP < 0) nod += params_.faNeckSpeedSP*speedSP/2;
-      else nod += params_.faNeckSpeedSP*speedSP;
-    } else {
-      nod = params_.faNeckIMUAccel*ax + params_.faNeckSPAccel*accelSP + params_.faNeckSpeed*speed;
-      if(speedSP < 0) nod += params_.faNeckSpeedSP*speedSP/2;
-      else nod += params_.faNeckSpeedSP*speedSP;
-    }
+    float nod = params_.faNeckIMUAccel*ax + params_.faNeckSPAccel*accelSP + params_.faNeckSpeed*speed;
+    if(speedSP < 0) nod += params_.faNeckSpeedSP*speedSP/2;
+    else nod += params_.faNeckSpeedSP*speedSP;
 
     lean_ = leanFilter_.filter(-1 * remLean_ * params_.neckRange);
     if(headIsOn_) {
@@ -416,7 +409,10 @@ bb::Result DODroid::stepHead() {
     }
     nod += lean_ + pitchAtRest_;
 
-    float neck = nod + params_.faNeckIMUPitch*p;
+    // Moving the neck with the body pitch only works with a head counterweight: without one, the head's motion
+    // pitches the body, which moves the neck again -- the droid oscillates.
+    float neck = nod;
+    if(HEAD_COUNTERWEIGHT) neck += params_.faNeckIMUPitch*p;
     neck = constrain(neck, -params_.neckRange, params_.neckRange);
     bb::Servos::servos.setGoalPos(SERVO_NECK, 180 + neck);
 
