@@ -8,18 +8,23 @@ This software was written in 2023 and later by Björn Giesler <bjoern@giesler.de
 
 ## Hardware
 
+The full parts list is the [D-O BOM](../Documentation/D-O/D-O%20BOM.pdf), including the Bavarian Builders main and power boards, cables, screws and other hardware. The schematic is in [Documentation/D-O/Schematic.pdf](../Documentation/D-O/Schematic.pdf). The parts the firmware talks to:
+
 | Part | Purpose | Connection |
 |------|---------|------------|
-| Arduino MKR WiFi 1010 | Main controller | |
-| ISM330DHCX IMU | Pitch, roll, heading and rates for balancing | I2C `0x6a` |
+| Arduino MKR WiFi 1010 | Main controller | Plugs into the main board |
+| Arduino MKR Dynamixel Shield | Dynamixel bus | Serial on pins 13/14, RTS on A6 |
+| Adafruit ISM330DHCX board (4502) | IMU: pitch, roll, heading and rates for balancing | I2C `0x6a` |
 | INA219 | Battery voltage and current | I2C `0x40` |
-| 2 encoder DC motors with H-bridge drivers | Drive, left and right | PWM pins 18/19 (left), 2/3 (right); encoders on 16/17 and 6/7 |
-| 4 Dynamixel servos (via DynamixelShield) | ID 1 neck, 2 head pitch, 3 head heading, 4 head roll | Serial on pins 13/14, RTS on A6 |
-| Head board | Aerial servos, eyes and the control strip | I2C `0x17` |
-| DFPlayer Mini with SD card | Sounds | Serial on pins 8/9, 9600 bps |
-| XBee | Radio link to the remotes (Monaco protocol over XBee) | Serial on pins 0/1 |
-| 3 NeoPixels | Status LEDs | Pin 4 |
-| 4S LiPo | Power, 13 to 16 V | |
+| 2 Pololu 4863 motors with encoders | Drive, left and right | Encoders on pins 16/17 (left) and 6/7 (right) |
+| 2 Adafruit DRV8871 motor drivers | Motor power | PWM pins 18/19 (left), 2/3 (right) |
+| Dynamixel XL430-W250-T | Neck, servo ID 1 | Dynamixel bus |
+| 3 Dynamixel XL330-M288 | Head pitch (ID 2), heading (ID 3), roll (ID 4) | Dynamixel bus |
+| Adafruit QT Py ESP32-S2 with 3 nano linear servos | Head board: aerials, eyes and the control strip | I2C `0x17` |
+| DFPlayer Mini (DFR0299) with SD card, TPA3110 amplifier, 2 speakers (5 W, 8 Ω) | Sounds | Serial on pins 8/9, 9600 bps |
+| XBee (XB24CAUIT) | Radio link to the remotes (Monaco protocol over XBee) | Serial on pins 0/1 |
+| 3 RGB LEDs on the main board | Status LEDs | Pin 4 |
+| 4 × 18650 cells (4S) in two Keystone 1049 holders, 12 V and 5 V UBECs | Power, 13 to 16 V | |
 
 Only the neck servo is required. The head servos and the head board are optional. Without them the droid runs in degraded mode, and the head animation and eyes stay off.
 
@@ -27,21 +32,20 @@ The pins, servo IDs, wheel geometry and voltage limits are in [include/DOConfig.
 
 ## Building and flashing
 
-The project uses PlatformIO and builds for the MKR WiFi 1010:
+You don't need the command line for this. Follow the wiki's step-by-step guide, [Building and installing the software](https://github.com/bjoerngiesler/BBDroids/wiki/01-General:-Building-and-installing-the-software): it shows how to install VS Code and PlatformIO, download the code, and build and upload it with a few clicks.
 
-```sh
-pio run -t upload
-```
+Some of the guide's folder names are from before the code was reorganized. For this firmware:
+1. **Open the `NewDODroid` folder** in VS Code (File → Open Folder), not `Arduino/DODroid`.
+2. **Create the password file before the first build.** In VS Code, choose File → New File, type your droid password on the first line, and save it as `bbr_password.txt` in the `NewDODroid` folder, next to `platformio.ini`. Your remotes and Monaco Deck pair with the droid using the same password. Without this file the build stops with a message saying so.
+3. **Connect the MKR WiFi 1010 by USB** and choose "Upload" from PlatformIO's menu at the top right.
 
-Before the first build:
-- **Pairing password:** put it on the first line of `bbr_password.txt` next to `platformio.ini`. The remotes and Monaco Deck pair with the same password. The build stops without this file. Git ignores it; keep it out of version control.
-- **Builder ID:** `pre_build_script.py` generates [include/BuilderID.h](include/BuilderID.h) from your user name on each build.
+Uploading new firmware erases the droid's pairing and any parameters you saved. Afterwards, pair the remotes again, and set your parameters again if you changed them.
 
-Flashing erases the MKR's flash, and with it the pairing and the saved parameters. Pair the remotes again after a firmware update, and save your parameters again if you changed them. The parameters' defaults are in [include/DOConfig.h](include/DOConfig.h).
-
-The `wifitest` and `wifitest_fast` environments build a WiFi round-trip test instead of the droid firmware. See [src/wifitest/wifitest.cpp](src/wifitest/wifitest.cpp).
+Before the first start, the Dynamixel servos need their IDs and speed set; see the wiki's [Hardware Setup](https://github.com/bjoerngiesler/BBDroids/wiki/23-D%E2%80%90Ov2Evo:-Hardware-Setup). The head board needs its own firmware from `Utilities/AntennaI2CServer` (the guide calls it `Arduino/Utilities/AntennaI2CServer`).
 
 ### SD card
+
+The easiest way is the ready-made SD card contents from the wiki's [Sounds](https://github.com/bjoerngiesler/BBDroids/wiki/24-D%E2%80%90Ov2Evo:-Sounds) page. Copy only the folders, and make sure there are no hidden files on the card (such as `.DS_Store` on a Mac).
 
 The DFPlayer expects numbered folders:
 
@@ -129,7 +133,7 @@ The control loop runs at 100 Hz and alternates between drive and head, so each r
 
 ## Remote controls
 
-These are the default mixes. They can be changed from a remote or from Monaco Deck, and the changes are saved on the droid.
+The wiki's [Usage](https://github.com/bjoerngiesler/BBDroids/wiki/25-D%E2%80%90Ov2Evo:-Usage) page has pictures of the default mapping on the remotes. These are the default mixes. They can be changed from a remote or from Monaco Deck, and the changes are saved on the droid.
 
 **Primary remote:**
 
@@ -163,7 +167,7 @@ After button 3 is released, the head waits `FreeAnim.head_anneal_delay` seconds,
 
 ## Parameters
 
-All parameters can be changed live from the remotes, Monaco Deck or the serial console, and saved to flash. They're grouped as follows; the defaults are in [include/DOConfig.h](include/DOConfig.h).
+All parameters can be changed live from the remotes, Monaco Deck or the serial console, and saved to flash. The easiest way is Monaco Deck or the left remote's menu (Droid... > Parameters...). The wiki's [Usage](https://github.com/bjoerngiesler/BBDroids/wiki/25-D%E2%80%90Ov2Evo:-Usage) page explains in more depth what the controller and animation parameters do and how to tune them; it uses the older firmware's parameter names (`bal_kp` there is `Balance` → `kp` here). They're grouped as follows; the defaults are in [include/DOConfig.h](include/DOConfig.h).
 
 ### Servos
 
@@ -239,7 +243,7 @@ The free animation moves the neck, head and aerials from the droid's own motion.
 
 ## Console
 
-The serial console runs at 2,000,000 bps. Besides LibBB's general commands, the droid (`d-o`) understands:
+To use the console, connect the droid by USB and open PlatformIO's Serial Monitor (the plug icon in VS Code's bottom bar). Type `d-o` before each of these commands, for example `d-o selftest`:
 
 | Command | Effect |
 |---------|--------|
@@ -249,7 +253,7 @@ The serial console runs at 2,000,000 bps. Besides LibBB's general commands, the 
 | `play_sound [<folder>] <num>` | Play a sound |
 | `set_aerials A1 [A2 A3]` | Move the aerials, 0 to 180° |
 | `params` | List all parameters with their values |
-| `param <group> <name> <value>` | Set a parameter, e.g. `param Balance kp 22` |
+| `param <group> <name> <value>` | Set a parameter, e.g. `d-o param Balance kp 22` |
 | `save_params` | Save all parameters to flash |
 
 ## Status LEDs
@@ -278,3 +282,9 @@ Besides the standard telemetry (battery, status, drive mode, IMU, speed), the dr
 | `ctrl` | `mode` (0 off, 1 velocity, 2 position, 3 auto position), `balance_out` |
 
 Conventions follow ROS REP-103: x forward, y left, angles counter-clockwise, radians and meters. See [src/DODroidTelemetry.cpp](src/DODroidTelemetry.cpp).
+
+## For developers
+
+- `pre_build_script.py` generates [include/BuilderID.h](include/BuilderID.h) from your user name on each build.
+- From the command line, `pio run -t upload` builds and flashes the droid firmware.
+- The `wifitest` and `wifitest_fast` environments build a WiFi round-trip test instead of the droid firmware. See [src/wifitest/wifitest.cpp](src/wifitest/wifitest.cpp).
