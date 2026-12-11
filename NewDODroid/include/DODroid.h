@@ -161,7 +161,6 @@ protected:
   float msSinceDriveInput_;
 
   DriveMode driveMode_;
-  bool driveSafety_;
   
   bool servosOK_, aerialsOK_;
   float pitchAtRest_;

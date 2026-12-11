@@ -86,7 +86,6 @@ DODroid::DODroid():
   help_ = "Available commands:\n"\
 "\tstatus\t\tPrint Status\n"\
 "\tselftest\tRun self test\n"\
-"\tsafety {on|off}\tSwitch safety functions on/off\n"\
 "\tdrive {off|pos|vel}\tSwitch drive system to off, position control, or velocity control\n"\
 "\tplay_sound [<folder>] <num>\tPlay sound\n"\
 "\tset_aerials A1 [A2 A3]\tMove aerials. A1, A2, A3: Angle between 0 and 180\n"\
@@ -200,7 +199,6 @@ Result DODroid::start(ConsoleStream* stream) {
   servosOK_ = false;
   aerialsOK_ = false;
   driveMode_ = DRIVE_OFF;
-  driveSafety_ = true;
   headIsOn_ = false;
   pitchAtRest_ = 0;
   lastLeftSeqnum_ = 255;
@@ -741,17 +739,6 @@ Result DODroid::handleConsoleCommand(const std::vector<String>& words, ConsoleSt
       if(retval == false) stream->printf("Error\n");
     }
     return RES_OK;
-  }
-
-  else if(words[0] == "safety") {
-    if(words.size() != 2) return RES_CMD_INVALID_ARGUMENT_COUNT;
-    if(words[1] == "off") {
-      driveSafety_ = false;
-      return RES_OK;
-    } else if(words[1] == "on") {
-      driveSafety_ = true;
-      return RES_OK;
-    } else return RES_CMD_INVALID_ARGUMENT;
   }
 
   else if(words[0] == "drive") {
