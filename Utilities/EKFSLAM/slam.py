@@ -6,6 +6,7 @@
     python slam.py live --cam 0                           laptop webcam, no odometry (to test the markers)
     python slam.py replay run.jsonl                       a recorded run again
     python slam.py sim --body                             with D-O's pitch, neck and camera latency simulated
+    python slam.py replay run.jsonl --heading wheels+scale       heading from the encoders, track width estimated
     python slam.py replay run.jsonl --kinematics --latency 0.05  ... corrected through the kinematic chain
 
 Keys in the window: space = pause, r = restart the filter, q = quit.
@@ -20,7 +21,8 @@ import matplotlib.pyplot as plt
 import numpy as np
 from matplotlib.patches import Ellipse
 
-from ekf import EKFSLAM, wrap
+from ekf import HEADINGS, EKFSLAM, wrap
+from heading import Increments
 from kinematics import CameraMount
 from sources import LiveSource, Recorder, ReplaySource, SimSource
 
@@ -45,11 +47,12 @@ def inverse(a):
 
 class Demo:
     def __init__(self, source, ekf_args, recorder=None, start_pose=(0.0, 0.0, 0.0), truth_landmarks=None,
-                 mount=None, kinematics=False):
+                 mount=None, kinematics=False, track=None):
         """kinematics: recompute each observation from the marker's position in the camera frame with the droid's
         pitch, roll and neck angle when the image was taken (see kinematics.py)."""
         self.mount = mount or CameraMount()
         self.kinematics = kinematics
+        self.track = track
         self.stamp = None
         self.source = source
         self.recorder = recorder
@@ -64,6 +67,7 @@ class Demo:
     def reset(self):
         self.ekf = EKFSLAM(**self.ekf_args)
         self.ekf.mu[:3] = self.start_pose
+        self.increments = Increments(self.ekf.heading, **({'track': self.track} if self.track else {}))
         self.ekf_path, self.odom_path, self.true_path = [], [], []
         self.odom0 = None                  # first odometry pose: the droid's odometry is drawn from start_pose
         self.sigma_t, self.sigma_v = [], []
@@ -80,7 +84,7 @@ class Demo:
             if self.t0 is None:
                 self.t0 = t
             if kind == 'odom':
-                self.ekf.predict(*data['d'])
+                self.ekf.predict(*self.increments(t, data))
                 p = data['pose']
                 if self.odom0 is None:
                     self.odom0 = inverse(p)
@@ -172,7 +176,7 @@ class Demo:
         ax.plot(x, y, 'o', color='navy', ms=8)
         st = math.degrees(math.sqrt(max(self.ekf.Sigma[2, 2], 0)))
         ax.set_title(f'{self.ekf.n_landmarks} landmarks   {self.n_obs} observations ({self.n_rej} rejected)   '
-                     f'heading sigma {st:.1f} deg' +
+                     f'heading sigma {st:.1f} deg\nheading: {self.ekf.heading}' + self._heading_info() +
                      (f'\nkinematics on ({self.n_nokin} without attitude)' if self.kinematics else '') +
                      (f'   image time: {self.stamp[0]} - {self.stamp[1] * 1000:.0f} ms' if self.stamp and self.stamp[0] else '') +
                      ('   PAUSED' if self.paused else ''))
@@ -183,7 +187,7 @@ class Demo:
             a = self.ax_corr
             a.clear()
             a.imshow(np.abs(self.ekf.correlation()), vmin=0, vmax=1, cmap='viridis', interpolation='nearest')
-            a.set_title('|correlation| of the state  (x, y, theta, landmarks)')
+            a.set_title('|correlation| of the state  (x, y, theta, (sensor error,) landmarks)')
             a.set_xticks([])
             a.set_yticks([])
         if self.ax_cam is not None:
@@ -206,6 +210,20 @@ class Demo:
         a.set_title('robot position uncertainty: grows while driving, drops when a known landmark is seen')
         a.title.set_fontsize(9)
         a.grid(True, alpha=0.3)
+
+    def _heading_info(self):
+        s = ''
+        p = self.ekf.param()
+        if p is not None and self.ekf.heading == 'imu+bias':
+            s += f', gyro bias {math.degrees(p[0]):+.2f} +- {math.degrees(p[1]):.2f} deg/s'
+        elif p is not None:
+            s += f', track width by the map {self.increments.track / (1 + p[0]) * 1000:.0f} mm'
+        if self.increments.disagree:
+            s += ', WHEELS AND IMU DISAGREE'
+        tr = self.increments.effective_track()
+        if tr is not None:
+            s += f', by the IMU {tr * 1000:.0f} mm'
+        return s
 
     def _limits(self, ax):
         pts = [self.ekf.mu[:2]]
@@ -266,9 +284,13 @@ def main():
     ap.add_argument('--speed', type=float, default=1.0, help='sim/replay: time factor')
     ap.add_argument('--seed', type=int, default=1, help='sim: random seed')
     ap.add_argument('--no-gate', action='store_true', help='accept every observation (no outlier gate)')
+    ap.add_argument('--heading', choices=HEADINGS, default='imu+bias',
+                    help='heading source: IMU or wheel encoders, alone or with their systematic error estimated '
+                         '(gyro bias, track width); default imu+bias')
+    ap.add_argument('--track', type=float, default=None, help='track width for --heading wheels (m, default 0.095)')
     a = ap.parse_args()
 
-    ekf_args = {'gate': None if a.no_gate else 9.21}
+    ekf_args = {'gate': None if a.no_gate else 9.21, 'heading': a.heading}
     mount = CameraMount(neck_length=a.neck_length, x=a.cam_x, z=a.cam_z, yaw=math.radians(a.cam_yaw),
                         pitch=math.radians(a.cam_pitch))
     start, truth = (0.0, 0.0, 0.0), None
@@ -288,7 +310,7 @@ def main():
         src = LiveSource(a.port, a.cam, a.rate, hold=a.hold, latency=a.latency, marker_size=a.marker_size,
                          calib=a.calib, mount=mount, writer=writer)
     rec = Recorder(a.record) if a.record else None
-    Demo(src, ekf_args, rec, start, truth, mount, a.kinematics).run()
+    Demo(src, ekf_args, rec, start, truth, mount, a.kinematics, a.track).run()
 
 
 class _LazyWriter:

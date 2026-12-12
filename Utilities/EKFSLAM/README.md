@@ -23,6 +23,7 @@ correspondences"; say so in the lecture.
 | File | Purpose |
 |------|---------|
 | `ekf.py` | The filter: prediction from odometry increments, range/bearing update, landmark initialisation |
+| `heading.py` | Odometry increments by heading source; the wheels' sign and effective track width |
 | `timebase.py` | One time base for camera and telemetry: clock mapping, MJPEG reader with time stamps, reordering |
 | `kinematics.py` | Camera to ground through D-O's body pitch, roll, neck and headbox (for `--kinematics`) |
 | `sources.py` | Simulation, telemetry from the remote, camera with marker detection, recording and replay |
@@ -40,10 +41,11 @@ python3 -m venv .venv
 
 ## The real droid
 
-**Telemetry.** D-O's odometry (`base.x`, `base.y`, `base.yaw`) comes from the left Monaco remote's USB console:
+**Telemetry.** D-O's odometry (`base.x`, `base.y`, `base.yaw`), attitude (`body`) and wheel angles (`drive`) come from the left Monaco remote's USB console:
 the remote firmware has `rss telem dump <Hz> [channels]` (BBRemotes 1.1.2 and later), and `slam.py` sends it
-by itself. Connect the left remote by USB, pair it with D-O as usual, and pass its port with `--port`. 20 Hz of
-the `base` group is two packets per frame on XBee.
+by itself. Connect the left remote by USB, pair it with D-O as usual, and pass its port with `--port`. The droid
+streams all its 26 channels whatever the selection (5 packets per frame, 100 packets/s at 20 Hz on XBee); if
+the link suffers, lower `--rate`.
 
 **Camera.** A XIAO ESP32S3 Sense with the [HeadCam](../HeadCam) firmware in the headbox, looking straight ahead:
 it stamps the images with the droid's clock (see Timing). Any ESP32 camera with the Arduino example
@@ -95,6 +97,36 @@ In a test with jittered delays (images 30 to 150 ms, telemetry 5 to 40 ms) the i
 late with 34 ms of scatter by arrival, 7 ms with 5 ms scatter with `X-Timestamp`, and with the droid's clock
 exactly aligned with the telemetry.
 
+## Heading (`--heading`)
+
+The distance driven always comes from the wheel encoders. The heading change can come from the IMU or from the
+encoders, and both drift, differently:
+
+- **IMU** (`imu`): the integrated gyro. It drifts with time, by the gyro's bias, also while D-O stands still.
+- **Wheels** (`wheels`): (right wheel - left wheel) / track width. It drifts with turning and slip. D-O's track
+  is only 95 mm, and the tyres are wide compared to it, so the effective track width (where they really touch
+  the floor) is uncertain: every few percent of error there is the same percentage of every turn. The balancing
+  pitch cancels in the difference, though.
+
+Each source's systematic error can be a state of the filter, which the landmarks make observable:
+`imu+bias` (the default) estimates the gyro bias, `wheels+scale` the heading's scale error, i.e. the effective
+track width. The title shows the estimate; for the wheels also the track width that makes them agree with the
+IMU. Both encoders count positive forward, as in the droid's odometry and drive controller; after a quarter turn
+a warning says so if the wheels turn the other way than the IMU (an encoder wired the wrong way round).
+
+In the simulation (gyro bias 0.26 deg/s, effective track width 8 % wider than nominal and a 3 % distance error,
+a 15 s stop per lap, 5 minutes):
+
+| `--heading` | NEES | mean position error | mean heading error | estimated |
+|---|---|---|---|---|
+| `imu` | 2.1 | 7.4 cm | 1.9 deg | |
+| `imu+bias` | 2.1 | 7.2 cm | 1.1 deg | bias 0.29 +- 0.10 deg/s |
+| `wheels` | 68 | 72 cm | 29 deg | (diverges: a systematic error isn't noise) |
+| `wheels+scale` | 4.0 | 9.2 cm | 2.0 deg | scale -0.101 +- 0.008 (true -0.101) |
+
+Recordings keep the raw values (IMU heading, wheel turns, time steps), so `replay --heading ...` compares the
+sources on the same real run. The numbers above depend on the simulation's errors; the real droid decides.
+
 ## The kinematic chain (`--kinematics`)
 
 By default the camera counts as fixed to the droid standing upright. Really it sits on the headbox, which the
@@ -120,6 +152,6 @@ worth a minute in the lecture (model error against noise model).
 
 ## Tuning
 
-The noise is set in `EKFSLAM(...)` in `ekf.py`. `motion_noise` was tuned in the simulation so the filter is
-consistent (mean NEES about 3). Real odometry may need more: if many observations are rejected (the count is in
+The noise is set per heading source in `NOISE` in `ekf.py`, tuned in the simulation so the filter is consistent
+(mean NEES about 2 to 4). Real odometry may need more: if many observations are rejected (the count is in
 the title) the filter is overconfident, so raise `motion_noise`; `--no-gate` switches the outlier gate off.

@@ -1,9 +1,11 @@
 """Where the data comes from: a simulation, the real droid (telemetry + camera), or a recording.
 
 Every source delivers events, (t, kind, data) tuples with t in seconds:
-    ('odom',  {'d': (dx, dy, dth), 'pose': (x, y, yaw),    increment in the robot frame; the droid's own
-               'att': (pitch, roll, neck)})                 odometry pose, to plot dead reckoning; its attitude
-                                                             and neck angle (if known), for the camera kinematics
+    ('odom',  {'ds': m, 'dt': s,                           distance driven (encoders) in dt seconds;
+               'dth_imu': rad,                              the IMU's heading change;
+               'dphi': (left, right) | None,                the wheels' turns (rad, encoders), for 'wheels';
+               'pose': (x, y, yaw),                         the droid's own odometry pose (dead reckoning);
+               'att': (pitch, roll, neck)})                 attitude and neck angle, for the camera kinematics
     ('obs',   {'z': [(id, r, b), ...],                      markers seen in one camera frame: range and bearing
                'raw': [(id, X, Y, Z), ...],                 for a fixed camera, and the markers' positions in
                'stamp': 'droid'|'cam'|'arrival',            the camera frame (for slam.py --kinematics); where
@@ -34,6 +36,7 @@ from timebase import ClockMap, MJPEGReader, ReorderBuffer, Unwrap
 DEFAULT_LATENCY = {'droid': 0.0, 'cam': 0.03, 'arrival': 0.15}
 
 WHEEL_RADIUS = 0.115            # m, D-O (WHEEL_CIRCUMFERENCE 722.566 mm): the axle's height above the floor
+TRACK_WIDTH = 0.095             # m, D-O (WHEEL_DISTANCE): between the wheels' contact points, nominally
 
 
 class OrderedEvents:
@@ -85,13 +88,15 @@ def attach_attitude(events):
 class SimSource:
     """A droid driving laps through a room with markers on the walls.
 
-    The odometry has a scale error and heading drift, the camera a limited field of view, range noise and
-    dropouts: enough that dead reckoning visibly drifts and the map visibly converges.
+    Each lap it stops for `stop_s` seconds. The odometry has the errors of the real sensors: the encoders' distance
+    a scale error, the IMU's heading a gyro bias (it drifts with time, also while standing), the wheels' heading
+    a wrong effective track width and slip (it drifts with turning). The camera has a limited field of view,
+    range noise and dropouts.
     """
 
     def __init__(self, speed=1.0, seed=1, room=(6.0, 4.0), n_markers=8, fov_deg=60, max_range=4.0,
-                 odom_scale_err=0.04, yaw_drift_deg_s=0.2, obs_rate=10, odom_rate=20, v=0.3, body=False,
-                 mount=None, latency=0.15):
+                 scale_err=0.03, gyro_bias_deg_s=0.3, track_err=0.08, slip=0.05, stop_s=15.0,
+                 obs_rate=10, odom_rate=20, v=0.3, body=False, mount=None, latency=0.15):
         """body: simulate D-O's body as well -- balancing pitch oscillation, the neck swinging, the markers at
         different heights and a camera `latency` (s) -- so a fixed-camera model is wrong and --kinematics helps."""
         self.rng = np.random.default_rng(seed)
@@ -124,8 +129,12 @@ class SimSource:
         self.v = v
         self.fov = math.radians(fov_deg)
         self.max_range = max_range
-        self.scale = 1 + odom_scale_err
-        self.drift = math.radians(yaw_drift_deg_s)
+        self.scale = 1 + scale_err
+        self.bias = math.radians(gyro_bias_deg_s)                     # changes slowly (random walk)
+        self.track = TRACK_WIDTH * (1 + track_err)                     # the real effective track width
+        self.slip = slip
+        self.stop_s = stop_s
+        self.stop_until = None
         self.dt_odom = 1 / odom_rate
         self.dt_obs = 1 / obs_rate
         self.t = 0.0
@@ -135,11 +144,18 @@ class SimSource:
         self.b_noise = math.radians(2.0)
 
     def _control(self):
+        if self.stop_until is not None:
+            if self.t < self.stop_until:
+                return 0.0, 0.0
+            self.stop_until = None
         gx, gy = self.waypoints[self.wp]
         x, y, th = self.pose
         if math.hypot(gx - x, gy - y) < 0.3:
             self.wp = (self.wp + 1) % len(self.waypoints)
             gx, gy = self.waypoints[self.wp]
+            if self.wp == 1 and self.stop_s > 0:                      # a pause on each lap
+                self.stop_until = self.t + self.stop_s
+                return 0.0, 0.0
         err = wrap(math.atan2(gy - y, gx - x) - th)
         return self.v * max(0.0, math.cos(err)), max(-1.0, min(1.0, 2.0 * err))
 
@@ -155,14 +171,26 @@ class SimSource:
             th = self.pose[2]
             self.pose += [v * dt * math.cos(th), v * dt * math.sin(th), w * dt]
             self.pose[2] = wrap(self.pose[2])
-            # odometry: distance off by a scale factor plus noise, heading with drift plus noise
-            d = v * dt * self.scale * (1 + self.rng.normal(0, 0.02))
-            dth = w * dt + self.drift * dt + self.rng.normal(0, 0.002)
-            oth = self.odom[2]
-            self.odom += [d * math.cos(oth), d * math.sin(oth), dth]
+            # encoders: each wheel's distance with a scale error, noise, and slip when turning; the wheels'
+            # heading change is the difference over the nominal track width, while the real one is wider
+            ns = self.rng.normal(0, 0.02)
+            sl = (v * dt - w * dt * self.track / 2) * self.scale * (1 + ns)
+            sr = (v * dt + w * dt * self.track / 2) * self.scale * (1 + ns)
+            scrub = self.slip * abs(w * dt) * self.track / 2
+            sl += self.rng.normal(0, scrub + 0.0002 * (v > 0))
+            sr += self.rng.normal(0, scrub + 0.0002 * (v > 0))
+            ds = (sl + sr) / 2
+            dphi = (sl / WHEEL_RADIUS, sr / WHEEL_RADIUS)
+            # IMU: true turn plus the gyro's bias and noise
+            self.bias += self.rng.normal(0, math.radians(0.002)) * math.sqrt(dt)
+            dth_imu = w * dt + self.bias * dt + self.rng.normal(0, 0.001 * math.sqrt(dt))
+            # the droid's own odometry: encoder distance along the IMU heading
+            oth = self.odom[2] + dth_imu / 2
+            self.odom += [ds * math.cos(oth), ds * math.sin(oth), dth_imu]
             self.odom[2] = wrap(self.odom[2])
             att = self._attitude(self.t)
-            events.append((self.t, 'odom', {'d': (d, 0.0, dth), 'pose': tuple(self.odom), 'att': att}))
+            events.append((self.t, 'odom', {'ds': ds, 'dt': dt, 'dth_imu': dth_imu, 'dphi': dphi,
+                                            'pose': tuple(self.odom), 'att': att}))
             events.append((self.t, 'truth', {'pose': tuple(self.pose)}))
             self.history.append((self.t, self.pose.copy(), att))
             if len(self.history) > 100:
@@ -248,7 +276,7 @@ class TelemetryReader(threading.Thread):
     def run(self):
         time.sleep(0.3)
         self.ser.reset_input_buffer()
-        self.ser.write(f'rss telem dump {self.rate} base body\n'.encode())
+        self.ser.write(f'rss telem dump {self.rate} base body drive\n'.encode())
         buf = b''
         while self.running:
             buf += self.ser.read(self.ser.in_waiting or 1)
@@ -281,19 +309,27 @@ class TelemetryReader(threading.Thread):
                 self.lost += 1                         # the packet with these channels was lost
                 return
             self.frames += 1
+            wheels = None
+            try:
+                wheels = (float(vals[self.cols['drive.wheelL_ang']]), float(vals[self.cols['drive.wheelR_ang']]))
+            except (ValueError, IndexError, KeyError):
+                pass                                   # drive packet lost or channels missing
             if self.prev is not None:
-                px, py, pyaw = self.prev
-                c, s = math.cos(pyaw), math.sin(pyaw)
+                pms, px, py, pyaw, pwheels = self.prev
+                dth = wrap(yaw - pyaw)
+                mid = pyaw + dth / 2
                 wx, wy = x - px, y - py
-                d = (c * wx + s * wy, -s * wx + c * wy, wrap(yaw - pyaw))
-                if math.hypot(d[0], d[1]) < 0.5:       # more is a reset of the droid's odometry, not motion
-                    ev = {'d': d, 'pose': (x, y, yaw)}
+                ds = math.cos(mid) * wx + math.sin(mid) * wy   # the distance along the heading (encoders)
+                if abs(ds) < 0.5:                      # more is a reset of the droid's odometry, not motion
+                    ev = {'ds': ds, 'dt': (ms - pms) / 1000.0, 'dth_imu': dth, 'pose': (x, y, yaw), 'dphi': None}
+                    if wheels is not None and pwheels is not None:
+                        ev['dphi'] = (wrap(wheels[0] - pwheels[0]), wrap(wheels[1] - pwheels[1]))
                     try:
                         ev['att'] = tuple(float(vals[self.cols[c]]) for c in ('body.pitch', 'base.roll', 'body.neck_rel'))
                     except (ValueError, IndexError, KeyError):
                         pass                           # body packet lost: this increment comes without attitude
                     self.q.put((t, 'odom', ev))
-            self.prev = (x, y, yaw)
+            self.prev = (ms, x, y, yaw, wheels)
         elif f[0] == '$TW':
             self.last_status = line[i:]
 
@@ -549,6 +585,11 @@ class ReplaySource:
                     r['raw'] = [tuple(z) for z in r['raw']]
             if 'att' in r:
                 r['att'] = tuple(r['att'])
+            if kind == 'odom' and 'd' in r and 'ds' not in r:     # a recording from before the heading sources
+                dx, dy, dth = r.pop('d')
+                r.update(ds=math.copysign(math.hypot(dx, dy), dx), dth_imu=dth, dphi=None, dt=None)
+            if kind == 'odom' and r.get('dphi') is not None:
+                r['dphi'] = tuple(r['dphi'])
             if kind == 'obs' and latency is not None:
                 t += r.get('lat', 0.0) - latency
                 r['lat'] = latency
