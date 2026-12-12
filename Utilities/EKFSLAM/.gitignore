@@ -1,0 +1,6 @@
+.venv/
+__pycache__/
+*.jsonl
+*.mp4
+calib.npz
+markers.pdf

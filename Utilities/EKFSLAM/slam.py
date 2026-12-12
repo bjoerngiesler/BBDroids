@@ -1,0 +1,276 @@
+#!/usr/bin/env python3
+"""EKF-SLAM demo: D-O with a camera in its head, ArUco markers as landmarks.
+
+    python slam.py sim                                    simulated droid and room (no hardware)
+    python slam.py live --port /dev/cu.usbmodem1101 --cam http://192.168.4.1:81/stream --record run.jsonl
+    python slam.py live --cam 0                           laptop webcam, no odometry (to test the markers)
+    python slam.py replay run.jsonl                       a recorded run again
+
+Keys in the window: space = pause, r = restart the filter, q = quit.
+"""
+
+import argparse
+import math
+import time
+
+import matplotlib
+import matplotlib.pyplot as plt
+import numpy as np
+from matplotlib.patches import Ellipse
+
+from ekf import EKFSLAM, wrap
+from sources import LiveSource, Recorder, ReplaySource, SimSource
+
+
+def cov_ellipse(mean, cov, n_sigma=2.0, **kw):
+    vals, vecs = np.linalg.eigh(cov)
+    vals = np.maximum(vals, 1e-12)
+    angle = math.degrees(math.atan2(vecs[1, 1], vecs[0, 1]))
+    return Ellipse(mean, 2 * n_sigma * math.sqrt(vals[1]), 2 * n_sigma * math.sqrt(vals[0]), angle=angle, **kw)
+
+
+def compose(a, b):
+    """Pose a followed by pose b (both (x, y, theta))."""
+    c, s = math.cos(a[2]), math.sin(a[2])
+    return (a[0] + c * b[0] - s * b[1], a[1] + s * b[0] + c * b[1], wrap(a[2] + b[2]))
+
+
+def inverse(a):
+    c, s = math.cos(a[2]), math.sin(a[2])
+    return (-c * a[0] - s * a[1], s * a[0] - c * a[1], -a[2])
+
+
+class Demo:
+    def __init__(self, source, ekf_args, recorder=None, start_pose=(0.0, 0.0, 0.0), truth_landmarks=None):
+        self.source = source
+        self.recorder = recorder
+        self.ekf_args = ekf_args
+        self.start_pose = start_pose
+        self.truth_landmarks = truth_landmarks
+        self.paused = False
+        self.quit = False
+        self.reset()
+        self._setup_plot()
+
+    def reset(self):
+        self.ekf = EKFSLAM(**self.ekf_args)
+        self.ekf.mu[:3] = self.start_pose
+        self.ekf_path, self.odom_path, self.true_path = [], [], []
+        self.odom0 = None                  # first odometry pose: the droid's odometry is drawn from start_pose
+        self.sigma_t, self.sigma_v = [], []
+        self.t0 = None
+        self.n_obs = self.n_new = self.n_rej = 0
+        self.last_seen = {}
+
+    # --- data ----------------------------------------------------------------------------------------------------
+    def handle(self, events):
+        if self.recorder:
+            self.recorder.write([e for e in events if e[1] in ('odom', 'obs')])
+        for t, kind, data in events:
+            if self.t0 is None:
+                self.t0 = t
+            if kind == 'odom':
+                self.ekf.predict(*data['d'])
+                p = data['pose']
+                if self.odom0 is None:
+                    self.odom0 = inverse(p)
+                self.odom_path.append(compose(self.start_pose, compose(self.odom0, p))[:2])
+                self.ekf_path.append(self.ekf.mu[:2].copy())
+                S = self.ekf.Sigma[:2, :2]
+                self.sigma_t.append(t - self.t0)
+                self.sigma_v.append(math.sqrt(max(np.trace(S), 0)))
+            elif kind == 'obs':
+                for mid, r, b in data['z']:
+                    res = self.ekf.observe(mid, r, b)
+                    self.n_obs += 1
+                    self.n_new += res == 'new'
+                    self.n_rej += res == 'rejected'
+                    self.last_seen[mid] = t
+                self.now = t
+            elif kind == 'truth':
+                self.true_path.append(data['pose'][:2])
+            self.now = t
+
+    # --- display -------------------------------------------------------------------------------------------------
+    def _setup_plot(self):
+        has_cam = isinstance(self.source, LiveSource) and self.source.cam is not None
+        self.fig = plt.figure(figsize=(15, 8.5))
+        gs = self.fig.add_gridspec(2, 2, width_ratios=[1.6, 1])
+        self.ax = self.fig.add_subplot(gs[:, 0])
+        self.ax_cam = self.fig.add_subplot(gs[0, 1]) if has_cam else None
+        self.ax_corr = self.fig.add_subplot(gs[0, 1]) if not has_cam else None
+        self.ax_sig = self.fig.add_subplot(gs[1, 1])
+        self.cam_img = None
+        self.fig.canvas.mpl_connect('key_press_event', self._key)
+        self.fig.canvas.mpl_connect('close_event', lambda e: setattr(self, 'quit', True))
+        self.fig.tight_layout()
+
+    def _key(self, e):
+        if e.key == ' ':
+            self.paused = not self.paused
+        elif e.key == 'r':
+            self.reset()
+        elif e.key == 'q':
+            self.quit = True
+
+    def draw(self):
+        ax = self.ax
+        ax.clear()
+        ax.set_aspect('equal')
+        ax.grid(True, alpha=0.3)
+        ax.set_xlabel('x (m)')
+        ax.set_ylabel('y (m)')
+        if self.truth_landmarks:
+            for mid, (x, y) in self.truth_landmarks.items():
+                ax.plot(x, y, 's', color='green', ms=9, mfc='none')
+        if self.true_path:
+            p = np.array(self.true_path)
+            ax.plot(p[:, 0], p[:, 1], '-', color='green', lw=1, label='truth')
+        if self.odom_path:
+            p = np.array(self.odom_path)
+            ax.plot(p[:, 0], p[:, 1], '--', color='grey', lw=1, label='odometry only')
+        if self.ekf_path:
+            p = np.array(self.ekf_path)
+            ax.plot(p[:, 0], p[:, 1], '-', color='tab:blue', lw=1.5, label='EKF-SLAM')
+
+        now = getattr(self, 'now', 0)
+        for mid in self.ekf.ids:
+            m, S = self.ekf.landmark(mid)
+            seen = now - self.last_seen.get(mid, -1e9) < 0.5
+            col = 'tab:red' if seen else 'tab:orange'
+            ax.add_patch(cov_ellipse(m, S, fill=False, color=col, lw=1.5))
+            ax.plot(*m, '+', color=col, ms=10)
+            ax.annotate(str(mid), m, textcoords='offset points', xytext=(6, 6), color=col, fontsize=10)
+            if seen:
+                ax.plot([self.ekf.mu[0], m[0]], [self.ekf.mu[1], m[1]], ':', color='tab:red', lw=1)
+
+        x, y, th = self.ekf.mu[:3]
+        ax.add_patch(cov_ellipse((x, y), self.ekf.Sigma[:2, :2], fill=True, alpha=0.25, color='tab:blue'))
+        ax.plot([x, x + 0.35 * math.cos(th)], [y, y + 0.35 * math.sin(th)], '-', color='navy', lw=3)
+        ax.plot(x, y, 'o', color='navy', ms=8)
+        st = math.degrees(math.sqrt(max(self.ekf.Sigma[2, 2], 0)))
+        ax.set_title(f'{self.ekf.n_landmarks} landmarks   {self.n_obs} observations ({self.n_rej} rejected)   '
+                     f'heading sigma {st:.1f} deg' + ('   PAUSED' if self.paused else ''))
+        ax.legend(loc='upper right', fontsize=9)
+        self._limits(ax)
+
+        if self.ax_corr is not None:
+            a = self.ax_corr
+            a.clear()
+            a.imshow(np.abs(self.ekf.correlation()), vmin=0, vmax=1, cmap='viridis', interpolation='nearest')
+            a.set_title('|correlation| of the state  (x, y, theta, landmarks)')
+            a.set_xticks([])
+            a.set_yticks([])
+        if self.ax_cam is not None:
+            img = self.source.frame()
+            if img is not None:
+                rgb = img[:, :, ::-1]
+                if self.cam_img is None:
+                    self.cam_img = self.ax_cam.imshow(rgb)
+                    self.ax_cam.set_xticks([])
+                    self.ax_cam.set_yticks([])
+                else:
+                    self.cam_img.set_data(rgb)
+            self.ax_cam.set_title(self.source.status(), fontsize=8)
+
+        a = self.ax_sig
+        a.clear()
+        a.plot(self.sigma_t, self.sigma_v, color='tab:blue')
+        a.set_xlabel('t (s)')
+        a.set_ylabel('position sigma (m)')
+        a.set_title('robot position uncertainty: grows while driving, drops when a known landmark is seen')
+        a.title.set_fontsize(9)
+        a.grid(True, alpha=0.3)
+
+    def _limits(self, ax):
+        pts = [self.ekf.mu[:2]]
+        pts += [self.ekf.landmark(m)[0] for m in self.ekf.ids]
+        if self.truth_landmarks:
+            pts += [np.array(p) for p in self.truth_landmarks.values()]
+        if self.odom_path:
+            pts += [np.array(self.odom_path[-1])]
+        p = np.array(pts)
+        lo, hi = p.min(axis=0) - 1.0, p.max(axis=0) + 1.0
+        lo, hi = np.minimum(lo, -2), np.maximum(hi, 2)
+        ax.set_xlim(lo[0], hi[0])
+        ax.set_ylim(lo[1], hi[1])
+
+    def run(self, fps=10):
+        plt.ion()
+        plt.show(block=False)
+        try:
+            while not self.quit:
+                t = time.monotonic()
+                events = self.source.poll()
+                if not self.paused:
+                    self.handle(events)
+                self.draw()
+                self.fig.canvas.draw_idle()
+                plt.pause(max(0.001, 1 / fps - (time.monotonic() - t)))
+                if isinstance(self.source, ReplaySource) and self.source.done() and not self.paused:
+                    self.paused = True
+        finally:
+            self.source.close()
+            if self.recorder:
+                self.recorder.close()
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument('mode', choices=['sim', 'live', 'replay'])
+    ap.add_argument('file', nargs='?', help='replay: the recording')
+    ap.add_argument('--port', help='live: serial port of the left Monaco remote (telemetry)')
+    ap.add_argument('--cam', help='live: camera, e.g. http://192.168.4.1:81/stream or 0 for a webcam')
+    ap.add_argument('--rate', type=int, default=20, help='telemetry rate in Hz (default 20)')
+    ap.add_argument('--marker-size', type=float, default=0.15, help='printed marker side length in m (black square)')
+    ap.add_argument('--calib', default='calib.npz', help='camera calibration from calibrate.py')
+    ap.add_argument('--cam-x', type=float, default=0.0, help='camera in front of the wheel axis (m)')
+    ap.add_argument('--cam-yaw', type=float, default=0.0, help='camera yaw (deg, left positive)')
+    ap.add_argument('--record', help='write the run to this file (JSON lines) for replay')
+    ap.add_argument('--video', help='live: also write the annotated camera images to this video (.mp4)')
+    ap.add_argument('--speed', type=float, default=1.0, help='sim/replay: time factor')
+    ap.add_argument('--seed', type=int, default=1, help='sim: random seed')
+    ap.add_argument('--no-gate', action='store_true', help='accept every observation (no outlier gate)')
+    a = ap.parse_args()
+
+    ekf_args = {'gate': None if a.no_gate else 9.21}
+    start, truth = (0.0, 0.0, 0.0), None
+    if a.mode == 'sim':
+        src = SimSource(speed=a.speed, seed=a.seed)
+        start, truth = tuple(src.pose), src.landmarks
+    elif a.mode == 'replay':
+        if not a.file:
+            ap.error('replay needs a file')
+        src = ReplaySource(a.file, speed=a.speed)
+    else:
+        if not a.port and a.cam is None:
+            ap.error('live needs --port and/or --cam')
+        writer = None
+        if a.video:
+            writer = _LazyWriter(a.video)
+        src = LiveSource(a.port, a.cam, a.rate, marker_size=a.marker_size, calib=a.calib, cam_x=a.cam_x,
+                         cam_yaw_deg=a.cam_yaw, writer=writer)
+    rec = Recorder(a.record) if a.record else None
+    Demo(src, ekf_args, rec, start, truth).run()
+
+
+class _LazyWriter:
+    """cv2.VideoWriter opened with the first frame's size."""
+
+    def __init__(self, path, fps=10):
+        self.path, self.fps, self.w = path, fps, None
+
+    def write(self, img):
+        import cv2
+        if self.w is None:
+            h, w = img.shape[:2]
+            self.w = cv2.VideoWriter(self.path, cv2.VideoWriter_fourcc(*'mp4v'), self.fps, (w, h))
+        self.w.write(img)
+
+    def close(self):
+        if self.w is not None:
+            self.w.release()
+
+
+if __name__ == '__main__':
+    main()
