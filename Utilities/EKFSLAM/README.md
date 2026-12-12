@@ -23,6 +23,7 @@ correspondences"; say so in the lecture.
 | File | Purpose |
 |------|---------|
 | `ekf.py` | The filter: prediction from odometry increments, range/bearing update, landmark initialisation |
+| `kinematics.py` | Camera to ground through D-O's body pitch, roll, neck and headbox (for `--kinematics`) |
 | `sources.py` | Simulation, telemetry from the remote, camera with marker detection, recording and replay |
 | `slam.py` | The demo program with the plots |
 | `markers.py` | Printable markers (PDF, one per A4 page) |
@@ -68,6 +69,29 @@ python slam.py live --cam 0                   # laptop webcam, no odometry: to t
 python slam.py replay run1.jsonl              # the recorded run again (the fallback for the lecture)
 ```
 Drive slowly (the camera stream is 100 to 300 ms behind) and drive a loop, so D-O sees the first markers again.
+
+## The kinematic chain (`--kinematics`)
+
+By default the camera counts as fixed to the droid standing upright. Really it sits on the headbox, which the
+neck's parallel linkage keeps parallel to the chassis: it pitches with the body while D-O balances, and the
+neck carries it forward and back (157 mm above the axle, so +-20 degrees of neck are +-5 cm). In 2D that gives
+range errors of a few centimetres (5 to 10 cm at 10 degrees of pitch, more for markers well above or below the
+camera); the bearings, which matter most, change by less than a degree.
+
+With `--kinematics` each observation is computed again from the marker's 3D position in the camera frame,
+through the chain in `kinematics.py`, with `body.pitch`, `base.roll` and `body.neck_rel` from the telemetry.
+The camera image is older than the telemetry, by `--latency` seconds (default 0.15). With the wrong latency
+the correction uses the pitch from the wrong moment of the wobble and helps little. The recording keeps the raw
+positions and the attitude, so `replay --kinematics --latency ...` tries values afterwards.
+
+The mount: `--cam-x`/`--cam-z` from the headbox pivot (the neck's upper axis), `--cam-pitch` if the camera
+looks down, `--neck-length` if your neck differs from the model's.
+
+`slam.py sim --body` simulates the body (balancing wobble, swinging neck, markers at 10 to 60 cm, 150 ms
+latency). The correction is exact there: without measurement noise it takes the range error from 3 to 5 cm
+RMS to zero. With the simulation's noise (sigma_r = 3 cm + 4 % of the range, about 13 cm RMS) the filter
+hardly notices it: the chain matters once the camera measures better than its own mounting moves. That's
+worth a minute in the lecture (model error against noise model).
 
 ## Tuning
 

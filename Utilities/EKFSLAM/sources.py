@@ -1,9 +1,12 @@
 """Where the data comes from: a simulation, the real droid (telemetry + camera), or a recording.
 
 Every source delivers events, (t, kind, data) tuples with t in seconds:
-    ('odom',  {'d': (dx, dy, dth), 'pose': (x, y, yaw)})   increment in the robot frame; the droid's own
-                                                             odometry pose, to plot dead reckoning
-    ('obs',   {'z': [(id, r, b), ...]})                     markers seen in one camera frame
+    ('odom',  {'d': (dx, dy, dth), 'pose': (x, y, yaw),    increment in the robot frame; the droid's own
+               'att': (pitch, roll, neck)})                 odometry pose, to plot dead reckoning; its attitude
+                                                             and neck angle (if known), for the camera kinematics
+    ('obs',   {'z': [(id, r, b), ...],                      markers seen in one camera frame: range and bearing
+               'raw': [(id, X, Y, Z), ...]})                for a fixed camera, and the markers' positions in
+                                                             the camera frame (for slam.py --kinematics)
     ('truth', {'pose': (x, y, yaw), 'landmarks': {...}})    simulation only
 and, for display only, `frame()` returns the latest annotated camera image (or None).
 """
@@ -17,6 +20,9 @@ import time
 import numpy as np
 
 from ekf import wrap
+from kinematics import CameraMount
+
+WHEEL_RADIUS = 0.115            # m, D-O (WHEEL_CIRCUMFERENCE 722.566 mm): the axle's height above the floor
 
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -30,8 +36,15 @@ class SimSource:
     """
 
     def __init__(self, speed=1.0, seed=1, room=(6.0, 4.0), n_markers=8, fov_deg=60, max_range=4.0,
-                 odom_scale_err=0.04, yaw_drift_deg_s=0.2, obs_rate=10, odom_rate=20, v=0.3):
+                 odom_scale_err=0.04, yaw_drift_deg_s=0.2, obs_rate=10, odom_rate=20, v=0.3, body=False,
+                 mount=None, latency=0.15):
+        """body: simulate D-O's body as well -- balancing pitch oscillation, the neck swinging, the markers at
+        different heights and a camera `latency` (s) -- so a fixed-camera model is wrong and --kinematics helps."""
         self.rng = np.random.default_rng(seed)
+        self.body = body
+        self.mount = mount or CameraMount()
+        self.latency = latency if body else 0.0
+        self.history = []                                              # (t, pose, attitude), for the latency
         self.speed = speed
         w, h = room
         # markers spread along the walls (id: position)
@@ -44,6 +57,9 @@ class SimSource:
             elif s < 2 * w + h:  p = (2 * w + h - s, h)
             else:                p = (0, per - s)
             self.landmarks[i] = (p[0] - w / 2, p[1] - h / 2)          # room centred on the origin
+        # marker heights above the axle: 10 to 60 cm above the floor when the body is simulated
+        self.heights = {i: (self.rng.uniform(0.10, 0.60) - WHEEL_RADIUS if body else
+                            self.mount.neck_length + self.mount.z) for i in self.landmarks}
         # a rounded rectangle inside the room, driven anticlockwise
         mx, my = w / 2 - 1.0, h / 2 - 1.0
         self.waypoints = [(mx, -my), (mx, my), (-mx, my), (-mx, -my)]
@@ -90,27 +106,46 @@ class SimSource:
             oth = self.odom[2]
             self.odom += [d * math.cos(oth), d * math.sin(oth), dth]
             self.odom[2] = wrap(self.odom[2])
-            events.append((self.t, 'odom', {'d': (d, 0.0, dth), 'pose': tuple(self.odom)}))
+            att = self._attitude(self.t)
+            events.append((self.t, 'odom', {'d': (d, 0.0, dth), 'pose': tuple(self.odom), 'att': att}))
             events.append((self.t, 'truth', {'pose': tuple(self.pose)}))
+            self.history.append((self.t, self.pose.copy(), att))
+            if len(self.history) > 100:
+                self.history.pop(0)
             if self.t >= self.next_obs:
                 self.next_obs = self.t + self.dt_obs
-                z = self._observe()
-                if z:
-                    events.append((self.t, 'obs', {'z': z}))
+                obs = self._observe()
+                if obs:
+                    events.append((self.t, 'obs', obs))
         return events
 
+    def _attitude(self, t):
+        """Balancing wobble (a few degrees at about 1.3 Hz) and a slowly swinging neck (up to 15 degrees)."""
+        if not self.body:
+            return (0.0, 0.0, 0.0)
+        pitch = math.radians(3.0) * math.sin(2 * math.pi * 1.3 * t) + math.radians(1.5) * math.sin(2 * math.pi * 0.31 * t)
+        roll = math.radians(1.0) * math.sin(2 * math.pi * 0.7 * t)
+        neck = math.radians(15.0) * math.sin(2 * math.pi * 0.08 * t)
+        return (pitch, roll, neck)
+
     def _observe(self):
-        x, y, th = self.pose
-        z = []
+        # the image was taken `latency` ago: pose and attitude from then
+        tc = self.t - self.latency
+        _, pose, att = min(self.history, key=lambda h: abs(h[0] - tc))
+        x, y, th = pose
+        z, raw = [], []
         for mid, (mx, my) in self.landmarks.items():
             r = math.hypot(mx - x, my - y)
             b = wrap(math.atan2(my - y, mx - x) - th)
             if r > self.max_range or abs(b) > self.fov / 2 or self.rng.random() < 0.2:
                 continue
+            # noisy range and bearing as the camera would see them, then the marker in the camera frame
             r += self.rng.normal(0, self.r_noise[0] + self.r_noise[1] * r)
             b += self.rng.normal(0, self.b_noise)
-            z.append((mid, r, b))
-        return z
+            tvec = self.mount.to_camera((r * math.cos(b), r * math.sin(b), self.heights[mid]), *att)
+            raw.append((mid, *(float(v) for v in tvec)))
+            z.append((mid, *self.mount.range_bearing(tvec)))           # what a fixed camera makes of it
+        return {'z': z, 'raw': raw} if z else None
 
     def frame(self):
         return None
@@ -146,7 +181,7 @@ class TelemetryReader(threading.Thread):
     def run(self):
         time.sleep(0.3)
         self.ser.reset_input_buffer()
-        self.ser.write(f'rss telem dump {self.rate} base\n'.encode())
+        self.ser.write(f'rss telem dump {self.rate} base body\n'.encode())
         buf = b''
         while self.running:
             buf += self.ser.read(self.ser.in_waiting or 1)
@@ -178,7 +213,12 @@ class TelemetryReader(threading.Thread):
                 wx, wy = x - px, y - py
                 d = (c * wx + s * wy, -s * wx + c * wy, wrap(yaw - pyaw))
                 if math.hypot(d[0], d[1]) < 0.5:       # more is a reset of the droid's odometry, not motion
-                    self.q.put((t, 'odom', {'d': d, 'pose': (x, y, yaw)}))
+                    ev = {'d': d, 'pose': (x, y, yaw)}
+                    try:
+                        ev['att'] = tuple(float(vals[self.cols[c]]) for c in ('body.pitch', 'base.roll', 'body.neck_rel'))
+                    except (ValueError, IndexError, KeyError):
+                        pass                           # body packet lost: this increment comes without attitude
+                    self.q.put((t, 'odom', ev))
             self.prev = (x, y, yaw)
         elif f[0] == '$TW':
             self.last_status = line[i:]
@@ -200,12 +240,12 @@ class MarkerDetector:
     """Finds ArUco markers in an image and measures range and bearing to each in the robot frame.
 
     Camera frame (OpenCV): X right, Y down, Z forward. Robot frame (REP-103): x forward, y left.
-    cam_x: how far the camera sits in front of the wheel axis (m); cam_yaw_deg: its yaw, if not straight ahead.
+    mount: where the camera sits (kinematics.CameraMount); range and bearing are for the droid standing upright
+    with the neck straight -- slam.py --kinematics recomputes them from the raw positions with the real attitude.
     Without a calibration file the focal length is guessed from a 60 degree horizontal field of view.
     """
 
-    def __init__(self, marker_size=0.15, calib='calib.npz', dictionary='DICT_4X4_50', cam_x=0.0, cam_yaw_deg=0.0,
-                 max_range=5.0):
+    def __init__(self, marker_size=0.15, calib='calib.npz', dictionary='DICT_4X4_50', mount=None, max_range=5.0):
         import cv2
         self.cv2 = cv2
         self.detector = cv2.aruco.ArucoDetector(cv2.aruco.getPredefinedDictionary(getattr(cv2.aruco, dictionary)),
@@ -213,12 +253,11 @@ class MarkerDetector:
         s = marker_size / 2
         self.obj = np.array([[-s, s, 0], [s, s, 0], [s, -s, 0], [-s, -s, 0]], dtype=np.float32)
         self.K, self.dist = load_calibration(calib) if calib else (None, None)
-        self.cam_x = cam_x
-        self.cam_yaw = math.radians(cam_yaw_deg)
+        self.mount = mount or CameraMount()
         self.max_range = max_range
 
     def measure(self, img, annotate=True):
-        """[(id, r, b), ...] for the markers in img (BGR); draws them into img if annotate."""
+        """([(id, r, b), ...], [(id, X, Y, Z), ...]) for the markers in img (BGR); draws them in if annotate."""
         cv2 = self.cv2
         if self.K is None:
             h, w = img.shape[:2]
@@ -227,28 +266,27 @@ class MarkerDetector:
             self.dist = np.zeros(5)
             print(f'No calibration: assuming f = {f:.0f} px for {w}x{h}. Run calibrate.py for real ranges.')
         corners, ids, _ = self.detector.detectMarkers(img)
-        z = []
+        z, raw = [], []
         if ids is None:
-            return z
+            return z, raw
         if annotate:
             cv2.aruco.drawDetectedMarkers(img, corners, ids)
         for c, mid in zip(corners, ids.flatten()):
             ok, rvec, tvec = cv2.solvePnP(self.obj, c.reshape(4, 2), self.K, self.dist, flags=cv2.SOLVEPNP_IPPE_SQUARE)
             if not ok:
                 continue
-            X, _, Z = tvec.flatten()
-            fx = Z * math.cos(self.cam_yaw) + X * math.sin(self.cam_yaw) + self.cam_x
-            fy = Z * math.sin(self.cam_yaw) - X * math.cos(self.cam_yaw)
-            r, b = math.hypot(fx, fy), math.atan2(fy, fx)
+            t3 = [float(v) for v in tvec.flatten()]
+            r, b = self.mount.range_bearing(t3)
             if r > self.max_range:
                 continue
             z.append((int(mid), r, b))
+            raw.append((int(mid), *t3))
             if annotate:
                 cv2.drawFrameAxes(img, self.K, self.dist, rvec, tvec, 0.05)
                 p = c.reshape(4, 2).mean(axis=0).astype(int)
                 cv2.putText(img, f'{r:.2f} m {math.degrees(b):+.0f} deg', (int(p[0]) - 40, int(p[1]) + 30),
                             cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 255, 255), 1)
-        return z
+        return z, raw
 
 
 class MarkerCamera(threading.Thread):
@@ -280,9 +318,9 @@ class MarkerCamera(threading.Thread):
             if not ok:
                 time.sleep(0.05)
                 continue
-            z = self.detector.measure(img)
+            z, raw = self.detector.measure(img)
             if z:
-                self.q.put((t, 'obs', {'z': z}))
+                self.q.put((t, 'obs', {'z': z, 'raw': raw}))
             n += 1
             if t - t_fps > 1:
                 self.fps, n, t_fps = n / (t - t_fps), 0, t
@@ -379,6 +417,10 @@ class ReplaySource:
             t, kind = r.pop('t'), r.pop('kind')
             if kind == 'obs':
                 r['z'] = [tuple(z) for z in r['z']]
+                if 'raw' in r:
+                    r['raw'] = [tuple(z) for z in r['raw']]
+            if 'att' in r:
+                r['att'] = tuple(r['att'])
             self.events.append((t, kind, r))
         self.i = 0
         self.speed = speed

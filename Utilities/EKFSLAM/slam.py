@@ -5,6 +5,8 @@
     python slam.py live --port /dev/cu.usbmodem1101 --cam http://192.168.4.1:81/stream --record run.jsonl
     python slam.py live --cam 0                           laptop webcam, no odometry (to test the markers)
     python slam.py replay run.jsonl                       a recorded run again
+    python slam.py sim --body                             with D-O's pitch, neck and camera latency simulated
+    python slam.py replay run.jsonl --kinematics --latency 0.2   ... corrected through the kinematic chain
 
 Keys in the window: space = pause, r = restart the filter, q = quit.
 """
@@ -19,6 +21,7 @@ import numpy as np
 from matplotlib.patches import Ellipse
 
 from ekf import EKFSLAM, wrap
+from kinematics import AttitudeHistory, CameraMount
 from sources import LiveSource, Recorder, ReplaySource, SimSource
 
 
@@ -41,7 +44,13 @@ def inverse(a):
 
 
 class Demo:
-    def __init__(self, source, ekf_args, recorder=None, start_pose=(0.0, 0.0, 0.0), truth_landmarks=None):
+    def __init__(self, source, ekf_args, recorder=None, start_pose=(0.0, 0.0, 0.0), truth_landmarks=None,
+                 mount=None, kinematics=False, latency=0.15):
+        """kinematics: recompute each observation from the marker's position in the camera frame with the droid's
+        pitch, roll and neck angle `latency` seconds before the image arrived (see kinematics.py)."""
+        self.mount = mount or CameraMount()
+        self.kinematics = kinematics
+        self.latency = latency
         self.source = source
         self.recorder = recorder
         self.ekf_args = ekf_args
@@ -61,6 +70,8 @@ class Demo:
         self.t0 = None
         self.n_obs = self.n_new = self.n_rej = 0
         self.last_seen = {}
+        self.attitude = AttitudeHistory()
+        self.n_kin = self.n_nokin = 0      # observations corrected through the chain / without attitude data
 
     # --- data ----------------------------------------------------------------------------------------------------
     def handle(self, events):
@@ -71,6 +82,8 @@ class Demo:
                 self.t0 = t
             if kind == 'odom':
                 self.ekf.predict(*data['d'])
+                if 'att' in data:
+                    self.attitude.add(t, *data['att'])
                 p = data['pose']
                 if self.odom0 is None:
                     self.odom0 = inverse(p)
@@ -80,7 +93,7 @@ class Demo:
                 self.sigma_t.append(t - self.t0)
                 self.sigma_v.append(math.sqrt(max(np.trace(S), 0)))
             elif kind == 'obs':
-                for mid, r, b in data['z']:
+                for mid, r, b in self._measurements(t, data):
                     res = self.ekf.observe(mid, r, b)
                     self.n_obs += 1
                     self.n_new += res == 'new'
@@ -90,6 +103,16 @@ class Demo:
             elif kind == 'truth':
                 self.true_path.append(data['pose'][:2])
             self.now = t
+
+    def _measurements(self, t, data):
+        if not self.kinematics or 'raw' not in data:
+            return data['z']
+        att = self.attitude.at(t - self.latency)
+        if att is None:                    # no telemetry around then: the fixed-camera values
+            self.n_nokin += len(data['z'])
+            return data['z']
+        self.n_kin += len(data['raw'])
+        return [(mid, *self.mount.range_bearing((X, Y, Z), *att)) for mid, X, Y, Z in data['raw']]
 
     # --- display -------------------------------------------------------------------------------------------------
     def _setup_plot(self):
@@ -150,7 +173,9 @@ class Demo:
         ax.plot(x, y, 'o', color='navy', ms=8)
         st = math.degrees(math.sqrt(max(self.ekf.Sigma[2, 2], 0)))
         ax.set_title(f'{self.ekf.n_landmarks} landmarks   {self.n_obs} observations ({self.n_rej} rejected)   '
-                     f'heading sigma {st:.1f} deg' + ('   PAUSED' if self.paused else ''))
+                     f'heading sigma {st:.1f} deg' +
+                     (f'\nkinematics on, latency {self.latency * 1000:.0f} ms ({self.n_nokin} without attitude)'
+                      if self.kinematics else '') + ('   PAUSED' if self.paused else ''))
         ax.legend(loc='upper right', fontsize=9)
         self._limits(ax)
 
@@ -224,8 +249,16 @@ def main():
     ap.add_argument('--rate', type=int, default=20, help='telemetry rate in Hz (default 20)')
     ap.add_argument('--marker-size', type=float, default=0.15, help='printed marker side length in m (black square)')
     ap.add_argument('--calib', default='calib.npz', help='camera calibration from calibrate.py')
-    ap.add_argument('--cam-x', type=float, default=0.0, help='camera in front of the wheel axis (m)')
-    ap.add_argument('--cam-yaw', type=float, default=0.0, help='camera yaw (deg, left positive)')
+    ap.add_argument('--cam-x', type=float, default=0.0, help='camera in front of the headbox pivot (m)')
+    ap.add_argument('--cam-z', type=float, default=0.0, help='camera above the headbox pivot (m)')
+    ap.add_argument('--cam-yaw', type=float, default=0.0, help='camera yaw (deg, + = looking left)')
+    ap.add_argument('--cam-pitch', type=float, default=0.0, help='camera pitch in the headbox (deg, + = looking down)')
+    ap.add_argument('--neck-length', type=float, default=0.157, help='wheel axle to the headbox pivot (m)')
+    ap.add_argument('--kinematics', action='store_true',
+                    help='correct the observations for body pitch, roll and neck angle (from telemetry)')
+    ap.add_argument('--latency', type=float, default=0.15,
+                    help='with --kinematics: how much older the camera image is than the telemetry (s)')
+    ap.add_argument('--body', action='store_true', help='sim: simulate pitch, neck, marker heights and latency')
     ap.add_argument('--record', help='write the run to this file (JSON lines) for replay')
     ap.add_argument('--video', help='live: also write the annotated camera images to this video (.mp4)')
     ap.add_argument('--speed', type=float, default=1.0, help='sim/replay: time factor')
@@ -234,9 +267,11 @@ def main():
     a = ap.parse_args()
 
     ekf_args = {'gate': None if a.no_gate else 9.21}
+    mount = CameraMount(neck_length=a.neck_length, x=a.cam_x, z=a.cam_z, yaw=math.radians(a.cam_yaw),
+                        pitch=math.radians(a.cam_pitch))
     start, truth = (0.0, 0.0, 0.0), None
     if a.mode == 'sim':
-        src = SimSource(speed=a.speed, seed=a.seed)
+        src = SimSource(speed=a.speed, seed=a.seed, body=a.body, mount=mount)
         start, truth = tuple(src.pose), src.landmarks
     elif a.mode == 'replay':
         if not a.file:
@@ -248,10 +283,9 @@ def main():
         writer = None
         if a.video:
             writer = _LazyWriter(a.video)
-        src = LiveSource(a.port, a.cam, a.rate, marker_size=a.marker_size, calib=a.calib, cam_x=a.cam_x,
-                         cam_yaw_deg=a.cam_yaw, writer=writer)
+        src = LiveSource(a.port, a.cam, a.rate, marker_size=a.marker_size, calib=a.calib, mount=mount, writer=writer)
     rec = Recorder(a.record) if a.record else None
-    Demo(src, ekf_args, rec, start, truth).run()
+    Demo(src, ekf_args, rec, start, truth, mount, a.kinematics, a.latency).run()
 
 
 class _LazyWriter:
