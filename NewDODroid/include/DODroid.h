@@ -67,6 +67,7 @@ public:
   // apps/models/DO/model.urdf) and the Simulator's, so the Transmitter animates the model from them.
   void registerTelemetryChannels();
   void updateOdometry();
+  void syncHeadCam();
 
   enum DriveMode {
     DRIVE_OFF      = 0,
@@ -139,6 +140,10 @@ protected:
   // Odometry for telemetry: position over ground from the start (m, x forward at start, y left), REP-103
   float odomX_ = 0, odomY_ = 0;
   unsigned long odomLastMS_ = 0;
+
+  // HeadCam clock synchronisation (see syncHeadCam())
+  bool headCamPresent_ = false;
+  unsigned long headCamLastMS_ = 0;
 
   bb::IMUControlInput balanceInput_;
   DOVelControlOutput velOutput_;

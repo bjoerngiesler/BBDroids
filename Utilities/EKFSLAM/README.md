@@ -23,6 +23,7 @@ correspondences"; say so in the lecture.
 | File | Purpose |
 |------|---------|
 | `ekf.py` | The filter: prediction from odometry increments, range/bearing update, landmark initialisation |
+| `timebase.py` | One time base for camera and telemetry: clock mapping, MJPEG reader with time stamps, reordering |
 | `kinematics.py` | Camera to ground through D-O's body pitch, roll, neck and headbox (for `--kinematics`) |
 | `sources.py` | Simulation, telemetry from the remote, camera with marker detection, recording and replay |
 | `slam.py` | The demo program with the plots |
@@ -44,7 +45,9 @@ the remote firmware has `rss telem dump <Hz> [channels]` (BBRemotes 1.1.2 and la
 by itself. Connect the left remote by USB, pair it with D-O as usual, and pass its port with `--port`. 20 Hz of
 the `base` group is two packets per frame on XBee.
 
-**Camera.** An ESP32-CAM with the Arduino example *CameraWebServer*, in the head box, looking straight ahead.
+**Camera.** A XIAO ESP32S3 Sense with the [HeadCam](../HeadCam) firmware in the headbox, looking straight ahead:
+it stamps the images with the droid's clock (see Timing). Any ESP32 camera with the Arduino example
+*CameraWebServer* works too, with the camera's own time stamps.
 Set it to access point mode (or put it on a phone/laptop hotspot; it can't join eduroam), resolution VGA
 (640x480), and open `http://<ip>:81/stream` in a browser to check. Use the same resolution for calibration and
 the demo.
@@ -70,6 +73,28 @@ python slam.py replay run1.jsonl              # the recorded run again (the fall
 ```
 Drive slowly (the camera stream is 100 to 300 ms behind) and drive a loop, so D-O sees the first markers again.
 
+## Timing
+
+An observation must meet the pose the droid had when the image was taken, not when it arrived: at 0.3 m/s
+and 150 ms of camera delay that is 4.5 cm, and while turning a few degrees. So every event gets the time it
+happened, on the laptop's clock, and the events are put in that order before they reach the filter (they wait
+`--hold` seconds, default 0.3, for late ones).
+
+- **Telemetry**: each `$TF` line carries the droid's clock. The smallest observed difference between arrival and
+  droid time is the clock offset plus the shortest delay; mapping by it takes the varying delay (XBee, USB)
+  out. A sliding window follows the drift of the two quartz clocks.
+- **Camera**, three cases, chosen per image (the title of the map and the camera image show which):
+  - `droid`: the HeadCam firmware (`Utilities/HeadCam`) stamps each image with the droid's clock, synchronised
+    over I2C (`X-Droid-Time`). Images and telemetry then share one clock: no latency to guess.
+  - `cam`: the camera's own clock (`X-Timestamp`, also sent by the ESP32 CameraWebServer example), mapped like
+    the telemetry. What remains is the difference of the shortest delays (`--latency`, default 30 ms).
+  - `arrival`: no time stamp (a webcam, an MJPEG stream without them): the arrival time minus `--latency`
+    (default 150 ms), as before.
+
+In a test with jittered delays (images 30 to 150 ms, telemetry 5 to 40 ms) the image times came out 100 ms
+late with 34 ms of scatter by arrival, 7 ms with 5 ms scatter with `X-Timestamp`, and with the droid's clock
+exactly aligned with the telemetry.
+
 ## The kinematic chain (`--kinematics`)
 
 By default the camera counts as fixed to the droid standing upright. Really it sits on the headbox, which the
@@ -79,10 +104,10 @@ range errors of a few centimetres (5 to 10 cm at 10 degrees of pitch, more for m
 camera); the bearings, which matter most, change by less than a degree.
 
 With `--kinematics` each observation is computed again from the marker's 3D position in the camera frame,
-through the chain in `kinematics.py`, with `body.pitch`, `base.roll` and `body.neck_rel` from the telemetry.
-The camera image is older than the telemetry, by `--latency` seconds (default 0.15). With the wrong latency
-the correction uses the pitch from the wrong moment of the wobble and helps little. The recording keeps the raw
-positions and the attitude, so `replay --kinematics --latency ...` tries values afterwards.
+through the chain in `kinematics.py`, with `body.pitch`, `base.roll` and `body.neck_rel` from the telemetry,
+interpolated to the moment the image was taken (see Timing). With a wrong image time the correction uses the
+pitch from the wrong moment of the wobble and helps little. The recording keeps the raw positions, so
+`replay --kinematics --latency ...` tries other latencies afterwards.
 
 The mount: `--cam-x`/`--cam-z` from the headbox pivot (the neck's upper axis), `--cam-pitch` if the camera
 looks down, `--neck-length` if your neck differs from the model's.

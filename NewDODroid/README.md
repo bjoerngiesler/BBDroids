@@ -21,6 +21,7 @@ The full parts list is the [D-O BOM](../Documentation/D-O/D-O%20BOM.pdf), includ
 | Dynamixel XL430-W250-T | Neck, servo ID 1 | Dynamixel bus |
 | 3 Dynamixel XL330-M288 | Head pitch (ID 2), heading (ID 3), roll (ID 4) | Dynamixel bus |
 | Adafruit QT Py ESP32-S2 with 3 nano linear servos | Head board: aerials, eyes and the control strip | I2C `0x17` |
+| Seeed XIAO ESP32S3 Sense with [HeadCam](../Utilities/HeadCam) (optional) | Camera for the EKF-SLAM demo; gets the droid's clock for its time stamps | I2C `0x18` |
 | DFPlayer Mini (DFR0299) with SD card, TPA3110 amplifier, 2 speakers (5 W, 8 Ω) | Sounds | Serial on pins 8/9, 9600 bps |
 | XBee (XB24CAUIT) | Radio link to the remotes (Monaco protocol over XBee) | Serial on pins 0/1 |
 | 3 RGB LEDs on the main board | Status LEDs | Pin 4 |

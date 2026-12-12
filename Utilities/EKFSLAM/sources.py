@@ -5,8 +5,11 @@ Every source delivers events, (t, kind, data) tuples with t in seconds:
                'att': (pitch, roll, neck)})                 odometry pose, to plot dead reckoning; its attitude
                                                              and neck angle (if known), for the camera kinematics
     ('obs',   {'z': [(id, r, b), ...],                      markers seen in one camera frame: range and bearing
-               'raw': [(id, X, Y, Z), ...]})                for a fixed camera, and the markers' positions in
-                                                             the camera frame (for slam.py --kinematics)
+               'raw': [(id, X, Y, Z), ...],                 for a fixed camera, and the markers' positions in
+               'stamp': 'droid'|'cam'|'arrival',            the camera frame (for slam.py --kinematics); where
+               'lat': s})                                   the time came from and the latency taken off it
+The time t of an event is when it happened (an image: when it was taken), on the laptop's clock
+(time.monotonic()), as far as the time stamps allow (timebase.py). Sources hand the events out in that order.
     ('truth', {'pose': (x, y, yaw), 'landmarks': {...}})    simulation only
 and, for display only, `frame()` returns the latest annotated camera image (or None).
 """
@@ -20,9 +23,60 @@ import time
 import numpy as np
 
 from ekf import wrap
-from kinematics import CameraMount
+from kinematics import AttitudeHistory, CameraMount
+from timebase import ClockMap, MJPEGReader, ReorderBuffer, Unwrap
+
+# How much older an image is than its time says, by where the time came from (slam.py --latency overrides):
+#   droid    X-Droid-Time from the HeadCam firmware, synchronised with the droid over I2C: same clock as telemetry
+#   cam      X-Timestamp, the camera's own clock mapped by minimum delay: the rest is the difference between the
+#            shortest delays of an image (Wi-Fi, ~30 KB) and of a telemetry frame
+#   arrival  no time stamp: when the image arrived
+DEFAULT_LATENCY = {'droid': 0.0, 'cam': 0.03, 'arrival': 0.15}
 
 WHEEL_RADIUS = 0.115            # m, D-O (WHEEL_CIRCUMFERENCE 722.566 mm): the axle's height above the floor
+
+
+class OrderedEvents:
+    """ReorderBuffer plus the droid's attitude: an observation leaves the buffer with 'att', the attitude
+    interpolated to the moment the image was taken -- from telemetry that may have arrived after the image."""
+
+    def __init__(self, hold):
+        self.buffer = ReorderBuffer(hold)
+        self.attitude = AttitudeHistory(keep=30.0)
+
+    def push(self, events):
+        for t, kind, data in events:
+            if kind == 'odom' and 'att' in data:
+                self.attitude.add(t, *data['att'])
+        self.buffer.push(events)
+
+    def pop(self, now):
+        out = self.buffer.pop(now)
+        for t, kind, data in out:
+            if kind == 'obs':
+                att = self.attitude.at(t)
+                if att is not None:
+                    data['att'] = att
+        return out
+
+    @property
+    def late(self):
+        return self.buffer.late
+
+
+def attach_attitude(events):
+    """The same for a whole recording (sorted by time)."""
+    hist = AttitudeHistory(keep=float('inf'))
+    for t, kind, data in events:
+        if kind == 'odom' and 'att' in data:
+            hist.add(t, *data['att'])
+    for t, kind, data in events:
+        if kind == 'obs':
+            att = hist.at(t)
+            if att is not None:
+                data['att'] = att
+            else:
+                data.pop('att', None)
 
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -45,6 +99,7 @@ class SimSource:
         self.mount = mount or CameraMount()
         self.latency = latency if body else 0.0
         self.history = []                                              # (t, pose, attitude), for the latency
+        self.buffer = OrderedEvents(hold=self.latency + 0.1)
         self.speed = speed
         w, h = room
         # markers spread along the walls (id: position)
@@ -112,12 +167,14 @@ class SimSource:
             self.history.append((self.t, self.pose.copy(), att))
             if len(self.history) > 100:
                 self.history.pop(0)
-            if self.t >= self.next_obs:
+            if self.t >= self.next_obs and self.t - self.latency >= self.history[0][0]:   # none from before the start
                 self.next_obs = self.t + self.dt_obs
                 obs = self._observe()
                 if obs:
-                    events.append((self.t, 'obs', obs))
-        return events
+                    # arrives `latency` after it was taken, with the time it was taken (as HeadCam stamps it)
+                    events.append((self.t - self.latency, 'obs', {**obs, 'stamp': 'droid', 'lat': 0.0}))
+        self.buffer.push(events)
+        return self.buffer.pop(now)
 
     def _attitude(self, t):
         """Balancing wobble (a few degrees at about 1.3 Hz) and a slowly swinging neck (up to 15 degrees)."""
@@ -177,6 +234,16 @@ class TelemetryReader(threading.Thread):
         self.frames = 0
         self.lost = 0
         self.last_status = ''
+        self.clock = ClockMap()             # the droid's clock -> the laptop's
+        self.unwrap = Unwrap(65536)         # "$TF" carries the droid's milliseconds in 16 bits
+        self.last_ms = None                 # the last frame's droid time, unwrapped (ms)
+
+    def droid_to_local(self, droid_ms):
+        """A time on the droid's clock (ms, full width, e.g. HeadCam's X-Droid-Time) -> laptop time (s), or None
+        before the first telemetry frame."""
+        if self.last_ms is None or self.clock.offset is None:
+            return None
+        return self.clock.to_local(self.unwrap.near(droid_ms, self.last_ms) / 1000.0)
 
     def run(self):
         time.sleep(0.3)
@@ -200,6 +267,13 @@ class TelemetryReader(threading.Thread):
             self.cols = {name: k for k, name in enumerate(f[1:])}
             self.prev = None
         elif f[0] == '$TF' and self.cols is not None:
+            try:
+                ms = self.unwrap(int(f[2]))
+            except (ValueError, IndexError):
+                return
+            self.last_ms = ms
+            self.clock.add(ms / 1000.0, t)
+            t = self.clock.to_local(ms / 1000.0)      # when the droid sent it, on the laptop's clock
             vals = f[5:]
             try:
                 x, y, yaw = (float(vals[self.cols[c]]) for c in ('base.x', 'base.y', 'base.yaw'))
@@ -290,41 +364,87 @@ class MarkerDetector:
 
 
 class MarkerCamera(threading.Thread):
-    """Reads frames as fast as they come (so there's never a backlog: OpenCV would otherwise hand out old
-    buffered frames), measures the markers and queues an 'obs' event per frame with markers."""
+    """Reads images as fast as they come (no backlog of old images), measures the markers and queues an 'obs'
+    event per image with markers, timed as well as the stream allows:
 
-    def __init__(self, url, out_queue, writer=None, **detector_args):
+    - an http:// MJPEG stream is read with MJPEGReader: X-Droid-Time (HeadCam firmware with the droid's clock
+      over I2C) or X-Timestamp (the camera's clock; ESP32 CameraWebServer) give the time the image was taken;
+    - anything else (a webcam, a stream without stamps) is timed by arrival, as before.
+    """
+
+    def __init__(self, url, out_queue, writer=None, telemetry=None, latency=None, **detector_args):
         super().__init__(daemon=True)
         import cv2
         self.cv2 = cv2
         self.url = int(url) if str(url).isdigit() else url
         self.q = out_queue
-        self.cap = cv2.VideoCapture(self.url)
-        if not self.cap.isOpened():
-            raise RuntimeError(f'Cannot open camera {url}')
+        self.telemetry = telemetry
+        self.latency = latency
+        self.mjpeg = isinstance(self.url, str) and self.url.startswith('http')
+        if self.mjpeg:
+            self.reader = MJPEGReader(self.url)
+        else:
+            self.cap = cv2.VideoCapture(self.url)
+            if not self.cap.isOpened():
+                raise RuntimeError(f'Cannot open camera {url}')
+        self.clock = ClockMap()
         self.detector = MarkerDetector(**detector_args)
         self.latest = None
         self.lock = threading.Lock()
         self.running = True
         self.fps = 0.0
+        self.stamp = 'arrival'
         self.writer = writer
+
+    def _frames(self):
+        if self.mjpeg:
+            for data, headers, arrival in self.reader:
+                img = self.cv2.imdecode(np.frombuffer(data, np.uint8), self.cv2.IMREAD_COLOR)
+                if img is not None:
+                    yield img, headers, arrival
+                if not self.running:
+                    return
+        else:
+            while self.running:
+                ok, img = self.cap.read()
+                if ok:
+                    yield img, {}, time.monotonic()
+                else:
+                    time.sleep(0.05)
+
+    def timestamp(self, headers, arrival):
+        """(time the image was taken on the laptop's clock, where that came from, latency taken off)."""
+        t, kind = arrival, 'arrival'
+        if 'x-droid-time' in headers and self.telemetry is not None:
+            try:
+                local = self.telemetry.droid_to_local(float(headers['x-droid-time']))
+            except ValueError:
+                local = None
+            if local is not None:
+                t, kind = local, 'droid'
+        if kind == 'arrival' and 'x-timestamp' in headers:
+            try:
+                stamp = float(headers['x-timestamp'])
+                self.clock.add(stamp, arrival)
+                t, kind = self.clock.to_local(stamp), 'cam'
+            except ValueError:
+                pass
+        lat = DEFAULT_LATENCY[kind] if self.latency is None else self.latency
+        return t - lat, kind, lat
 
     def run(self):
         cv2 = self.cv2
         n, t_fps = 0, time.monotonic()
-        while self.running:
-            ok, img = self.cap.read()
-            t = time.monotonic()
-            if not ok:
-                time.sleep(0.05)
-                continue
+        for img, headers, arrival in self._frames():
+            t, self.stamp, lat = self.timestamp(headers, arrival)
             z, raw = self.detector.measure(img)
             if z:
-                self.q.put((t, 'obs', {'z': z, 'raw': raw}))
+                self.q.put((t, 'obs', {'z': z, 'raw': raw, 'stamp': self.stamp, 'lat': lat}))
             n += 1
-            if t - t_fps > 1:
-                self.fps, n, t_fps = n / (t - t_fps), 0, t
-            cv2.putText(img, f'{self.fps:.1f} fps', (5, 15), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 255, 0), 1)
+            if arrival - t_fps > 1:
+                self.fps, n, t_fps = n / (arrival - t_fps), 0, arrival
+            cv2.putText(img, f'{self.fps:.1f} fps, time: {self.stamp}', (5, 15), cv2.FONT_HERSHEY_SIMPLEX, 0.5,
+                        (0, 255, 0), 1)
             if self.writer is not None:
                 self.writer.write(img)
             with self.lock:
@@ -336,8 +456,11 @@ class MarkerCamera(threading.Thread):
 
     def stop(self):
         self.running = False
+        if self.mjpeg:
+            self.reader.close()
         self.join(timeout=1)
-        self.cap.release()
+        if not self.mjpeg:
+            self.cap.release()
         if self.writer is not None:
             self.writer.close()
 
@@ -353,10 +476,12 @@ def load_calibration(path):
 class LiveSource:
     """Telemetry and camera together; either may be missing (camera only = SLAM without odometry)."""
 
-    def __init__(self, port=None, cam=None, rate=20, **cam_args):
+    def __init__(self, port=None, cam=None, rate=20, hold=0.3, **cam_args):
+        """hold: how long events wait to be put in order (s): longer than the camera's delay."""
         self.q = queue.Queue()
+        self.buffer = OrderedEvents(hold)
         self.telem = TelemetryReader(port, self.q, rate) if port else None
-        self.cam = MarkerCamera(cam, self.q, **cam_args) if cam is not None else None
+        self.cam = MarkerCamera(cam, self.q, telemetry=self.telem, **cam_args) if cam is not None else None
         for th in (self.telem, self.cam):
             if th:
                 th.start()
@@ -368,8 +493,8 @@ class LiveSource:
                 events.append(self.q.get_nowait())
             except queue.Empty:
                 break
-        events.sort(key=lambda e: e[0])
-        return events
+        self.buffer.push(events)
+        return self.buffer.pop(time.monotonic())
 
     def frame(self):
         return self.cam.frame() if self.cam else None
@@ -379,7 +504,9 @@ class LiveSource:
         if self.telem:
             s.append(f'telemetry {self.telem.frames} frames, {self.telem.lost} lost {self.telem.last_status}')
         if self.cam:
-            s.append(f'camera {self.cam.fps:.1f} fps')
+            s.append(f'camera {self.cam.fps:.1f} fps, time {self.cam.stamp}')
+        if self.buffer.late:
+            s.append(f'{self.buffer.late} late')
         return ' | '.join(s)
 
     def close(self):
@@ -409,7 +536,8 @@ class Recorder:
 
 
 class ReplaySource:
-    def __init__(self, path, speed=1.0):
+    def __init__(self, path, speed=1.0, latency=None):
+        """latency: take this instead of the recorded latency off the observations' times."""
         with open(path) as f:
             rows = [json.loads(l) for l in f if l.strip()]
         self.events = []
@@ -421,7 +549,12 @@ class ReplaySource:
                     r['raw'] = [tuple(z) for z in r['raw']]
             if 'att' in r:
                 r['att'] = tuple(r['att'])
+            if kind == 'obs' and latency is not None:
+                t += r.get('lat', 0.0) - latency
+                r['lat'] = latency
             self.events.append((t, kind, r))
+        self.events.sort(key=lambda e: e[0])
+        attach_attitude(self.events)
         self.i = 0
         self.speed = speed
         self.t0 = time.monotonic()

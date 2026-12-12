@@ -332,6 +332,7 @@ Result DODroid::step() {
   rightEncoder_.update();  
   imu_.update();
   updateOdometry();
+  syncHeadCam();
 
   // We only run head and drive control at 50Hz
   if((seqnum % 2) == 0) {

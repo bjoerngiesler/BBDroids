@@ -26,6 +26,29 @@ static float servoRel(uint8_t id, bool goal) {
   return (goal ? Servos::servos.goalPos(id) : Servos::servos.presentPos(id)) - 180.0f;
 }
 
+// The optional HeadCam (Utilities/HeadCam) stamps its images with our clock: it gets our time since boot in
+// microseconds over I2C ten times a second and works out the offset to its own. 64 bits, because micros() wraps
+// after 71 minutes; divided by 1000 it is millis(), which the telemetry frames carry. While the HeadCam doesn't
+// answer, we only look for it every 5 s. A write is 10 bytes, about 100 us at 1 MHz.
+void DODroid::syncHeadCam() {
+  static uint64_t us64 = 0;
+  static uint32_t lastUs = 0;
+  uint32_t us = micros();
+  us64 += (uint32_t)(us - lastUs);      // called every cycle, so a wrap is always noticed
+  lastUs = us;
+
+  unsigned long now = millis();
+  if(now - headCamLastMS_ < (headCamPresent_ ? 100UL : 5000UL)) return;
+  headCamLastMS_ = now;
+  uint8_t msg[9] = {'T'};
+  for(int i = 0; i < 8; i++) msg[1 + i] = uint8_t(us64 >> (8 * i));
+  Wire.beginTransmission(HEADCAM_ADDR);
+  Wire.write(msg, sizeof(msg));
+  bool present = Wire.endTransmission() == 0;
+  if(present != headCamPresent_) LOG(LOG_INFO, "HeadCam %s\n", present ? "found, sending clock" : "gone");
+  headCamPresent_ = present;
+}
+
 void DODroid::updateOdometry() {
   unsigned long now = millis();
   if(odomLastMS_ != 0 && imu_.available()) {

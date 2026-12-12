@@ -75,6 +75,8 @@ class AttitudeHistory:
         self.keep = keep
 
     def add(self, t, pitch, roll, neck):
+        if self.t and t < self.t[-1]:
+            return                         # out of order: keep the history sorted
         self.t.append(t)
         self.v.append((pitch, roll, neck))
         while self.t and self.t[0] < t - self.keep:

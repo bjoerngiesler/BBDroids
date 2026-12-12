@@ -123,5 +123,6 @@ static const uint8_t P_DYNAMIXEL_TX    = 14; // Must be usable as Serial TX
 static const uint8_t BATT_STATUS_ADDR  = 0x40;
 static const uint8_t IMU_ADDR          = 0x6a;
 static const uint8_t AERIAL_ADDR       = 0x17;
+static const uint8_t HEADCAM_ADDR      = 0x18; // optional camera (Utilities/HeadCam): gets our clock for time stamps
 
 #endif // DOCONFIG_H
