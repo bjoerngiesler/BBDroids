@@ -125,7 +125,7 @@ encoders, and both drift, differently:
   pitch cancels in the difference, though.
 
 Each source's systematic error can be a state of the filter, which the landmarks make observable:
-`imu+bias` (the default) estimates the gyro bias, `wheels+scale` the heading's scale error, i.e. the effective
+`imu+bias` estimates the gyro bias, `wheels+scale` the heading's scale error, i.e. the effective
 track width. The title shows the estimate; for the wheels also the track width that makes them agree with the
 IMU. Both encoders count positive forward, as in the droid's odometry and drive controller; after a quarter turn
 a warning says so if the wheels turn the other way than the IMU (an encoder wired the wrong way round).
@@ -140,8 +140,25 @@ a 15 s stop per lap, 5 minutes):
 | `wheels` | 68 | 72 cm | 29 deg | (diverges: a systematic error isn't noise) |
 | `wheels+scale` | 4.0 | 9.2 cm | 2.0 deg | scale -0.101 +- 0.008 (true -0.101) |
 
+(The `wheels` row is with the wheels' earlier, smaller rotation noise, `a_rot` 0.12 and `b_rot` 0.1.)
+
 Recordings keep the raw values (IMU heading, wheel turns, time steps), so `replay --heading ...` compares the
-sources on the same real run. The numbers above depend on the simulation's errors; the real droid decides.
+sources on the same real run. The numbers above depend on the simulation's errors; the real droid decides, and
+on D-O it decided for **`wheels`, the default**. Five recorded runs on a real floor (2026-12-13, 86 to 212 s,
+8 to 19 m), replayed with `--kinematics`; rejected = observations the gate threw away, spread = how far each
+marker's observations scatter around it, seen from the filter's pose (median over the markers):
+
+| `--heading` | rejected (mean of the runs) | rejected (worst run) | spread (mean of the runs) |
+|---|---|---|---|
+| `imu+bias` | 50 % | 53 % | 0.34 m |
+| `imu` | 38 % | 48 % | 0.32 m |
+| `wheels`, earlier noise (0.12 / 0.1) | 17 % | 31 % | 0.20 m |
+| `wheels` | 8 % | 21 % | 0.18 m |
+
+D-O's IMU heading turns about 15 % less than the wheels, the same at every turn rate (not clipping; which of the
+two is off isn't settled yet), and its noise model expects 2 %: the filter grows overconfident in turns, and the
+gate then throws away exactly the markers that would correct it. With the wheels' earlier noise the same
+happened, less often.
 
 ## The kinematic chain (`--kinematics`)
 

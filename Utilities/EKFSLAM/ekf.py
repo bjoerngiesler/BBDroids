@@ -30,7 +30,10 @@ def wrap(a):
 NOISE = {
     'imu':          dict(a_trans=0.15, b_trans=0.003, a_rot=0.02, b_rot=0.0, arw=0.02),
     'imu+bias':     dict(a_trans=0.15, b_trans=0.003, a_rot=0.02, b_rot=0.0, arw=0.003, p_sigma0=0.02, p_rw=0.0005),
-    'wheels':       dict(a_trans=0.15, b_trans=0.003, a_rot=0.12, b_rot=0.1, arw=0.0),
+    # a_rot/b_rot from D-O runs on a real floor (2026-12-13, runs 2-6): 0.12/0.1 made the filter overconfident in
+    # turns, the gate then threw away the markers that would have corrected it (17 % rejected, 31 % on a 19 m run);
+    # 0.25/0.3: 8 % (21 %), markers as tight or tighter.
+    'wheels':       dict(a_trans=0.15, b_trans=0.003, a_rot=0.25, b_rot=0.3, arw=0.0),
     'wheels+scale': dict(a_trans=0.15, b_trans=0.003, a_rot=0.03, b_rot=0.1, arw=0.0, p_sigma0=0.15, p_rw=0.001),
 }
 HEADINGS = tuple(NOISE)

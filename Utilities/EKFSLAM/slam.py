@@ -289,9 +289,9 @@ def main():
     ap.add_argument('--speed', type=float, default=1.0, help='sim/replay: time factor')
     ap.add_argument('--seed', type=int, default=1, help='sim: random seed')
     ap.add_argument('--no-gate', action='store_true', help='accept every observation (no outlier gate)')
-    ap.add_argument('--heading', choices=HEADINGS, default='imu+bias',
+    ap.add_argument('--heading', choices=HEADINGS, default='wheels',
                     help='heading source: IMU or wheel encoders, alone or with their systematic error estimated '
-                         '(gyro bias, track width); default imu+bias')
+                         '(gyro bias, track width); default wheels (on the real D-O the most stable, see README)')
     ap.add_argument('--track', type=float, default=None, help='track width for --heading wheels (m, default 0.095)')
     a = ap.parse_args()
 
