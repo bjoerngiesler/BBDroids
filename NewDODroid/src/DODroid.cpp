@@ -840,7 +840,7 @@ void DODroid::applyParameters() {
 }
 
 Result DODroid::sendTelemetry() {
-  Telemetry telem;
+  Telemetry telem{}; // zeroed: fields not set below must not carry stack garbage (estopLatched did)
 
   telem.overallStatus = (operationStatus_ == RES_OK) ? Telemetry::STATUS_OK : Telemetry::STATUS_ERROR;
 
