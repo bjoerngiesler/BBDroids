@@ -1,4 +1,5 @@
 #include "DODroid.h"
+#include "DOCrash.h"
 #include "DOConfig.h"
 #include "DOBattStatus.h"
 #include "DOSound.h"
@@ -91,7 +92,8 @@ DODroid::DODroid():
 "\tset_aerials A1 [A2 A3]\tMove aerials. A1, A2, A3: Angle between 0 and 180\n"\
 "\tparams\t\tList parameters (groups and values)\n"\
 "\tparam <group> <name> <value>\tSet a parameter\n"\
-"\tsave_params\tSave all parameters to flash\n";
+"\tsave_params\tSave all parameters to flash\n"\
+"\tcrash\t\tWhere the last HardFault happened (also printed at boot), and memory\n";
   started_ = false;
 
   operationStatus_ = RES_SUBSYS_NOT_STARTED;
@@ -718,6 +720,11 @@ Result DODroid::handleConsoleCommand(const std::vector<String>& words, ConsoleSt
   else if(words[0] == "save_params") {
     if(words.size() != 1) return RES_CMD_INVALID_ARGUMENT_COUNT;
     return bb::rmt::ParameterRegistry::global().save() ? RES_OK : RES_CMD_FAILURE;
+  }
+
+  else if(words[0] == "crash") {
+    docrash::report();
+    return RES_OK;
   }
 
   else if(words[0] == "selftest") {

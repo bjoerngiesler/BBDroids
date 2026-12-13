@@ -4,6 +4,7 @@
 #include <Wire.h>
 
 #include "DODroid.h"
+#include "DOCrash.h"
 #include "DOSound.h"
 #include "DOConfig.h"
 #include "DOWifiSecrets.h"
@@ -55,6 +56,7 @@ void startSubsystems() {
 }
 
 void setup() {
+  docrash::begin();
   Serial.begin(2000000);
   Serial.println("Starting up...");
 
@@ -73,6 +75,7 @@ void setup() {
 
   Console::console.printfBroadcast("D-O\n");
   Console::console.printfBroadcast("Firmware version 0.0\n");
+  docrash::report();
   Console::console.printfBroadcast("(c) 2023 Björn Giesler\n");
   Console::console.printfBroadcast("======================\n");
 
