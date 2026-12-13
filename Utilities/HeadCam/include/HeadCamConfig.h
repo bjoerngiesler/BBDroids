@@ -22,6 +22,8 @@
 #define HEADCAM_FRAMESIZE     FRAMESIZE_SVGA    // 800x600, the OV2640's fast mode (larger sizes are scaled down from UXGA at
                                                 // half the frame rate); calibrate at the resolution you use
 #define HEADCAM_JPEG_QUALITY  12                // 0-63, lower is better
+#define HEADCAM_XCLK_HZ       20000000          // camera clock; 10000000 for cameras on long flex cables that give
+                                                // "Camera capture failed" (fewer frames per second)
 
 #define HEADCAM_LED_PIN       21                // XIAO user LED (active low): on while synchronised with the droid
 

@@ -58,7 +58,7 @@ static bool initCamera() {
   c.pin_xclk = XCLK_GPIO_NUM; c.pin_pclk = PCLK_GPIO_NUM; c.pin_vsync = VSYNC_GPIO_NUM; c.pin_href = HREF_GPIO_NUM;
   c.pin_sccb_sda = SIOD_GPIO_NUM; c.pin_sccb_scl = SIOC_GPIO_NUM;   // the camera's own I2C, port 1
   c.pin_pwdn = PWDN_GPIO_NUM; c.pin_reset = RESET_GPIO_NUM;
-  c.xclk_freq_hz = 20000000;
+  c.xclk_freq_hz = HEADCAM_XCLK_HZ;
   c.pixel_format = PIXFORMAT_JPEG;
   c.frame_size = HEADCAM_FRAMESIZE;
   c.jpeg_quality = HEADCAM_JPEG_QUALITY;
