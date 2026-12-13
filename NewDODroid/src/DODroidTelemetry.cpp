@@ -5,8 +5,9 @@
 // sim-to-real comparison compares like with like. Conventions: ROS REP-103 -- x forward, y left, z up, angles
 // counter-clockwise about the axis (pitch + = nose down), radians, metres.
 //
-// IMU angles go through the same mapping the model applies to base telemetry (pitch and roll as reported, heading
-// reversed), so extended and base telemetry agree. The getters run in protocol_.step() when a frame goes out; they
+// IMU angles: pitch and roll as reported. The heading as reported is already counter-clockwise: wheels, IMU and
+// marker bearings in a recorded run (2026-12-13) agree only that way. It used to be reversed here, like the model's
+// base telemetry binding (BBRemotes apps/models/DO/model.urdf, state heading) still is -- check that one too. The getters run in protocol_.step() when a frame goes out; they
 // only read values the control loop has already updated (the servos' present positions are cached by Servos).
 
 #include "DODroid.h"
@@ -56,7 +57,7 @@ void DODroid::updateOdometry() {
     if(dt > 0 && dt < 0.5f) {
       float p, r, h;
       imu_.getFilteredPRH(p, r, h);
-      float yaw = -h * D2R;
+      float yaw = h * D2R;   // the IMU's heading is already counter-clockwise (checked against wheels and camera, 2026-12-13)
       float v = (leftEncoder_.presentSpeed() + rightEncoder_.presentSpeed()) / 2000.0f;   // m/s
       odomX_ += v * cosf(yaw) * dt;
       odomY_ += v * sinf(yaw) * dt;
@@ -84,9 +85,9 @@ void DODroid::registerTelemetryChannels() {
   reg.group("base")
     .add("x", TELEM_UNIT_M, 0.01f, [this] { return odomX_; })
     .add("y", TELEM_UNIT_M, 0.01f, [this] { return odomY_; })
-    .add("yaw", TELEM_UNIT_RAD, 0.001f, [imuPRH] { return wrapPi(-imuPRH(2) * D2R); })
+    .add("yaw", TELEM_UNIT_RAD, 0.001f, [imuPRH] { return wrapPi(imuPRH(2) * D2R); })
     .add("speed", TELEM_UNIT_M_S, 0.001f, [this] { return (leftEncoder_.presentSpeed() + rightEncoder_.presentSpeed()) / 2000.0f; })
-    .add("yaw_rate", TELEM_UNIT_RAD_S, 0.001f, [gyro] { return -gyro(2) * D2R; })
+    .add("yaw_rate", TELEM_UNIT_RAD_S, 0.001f, [gyro] { return gyro(2) * D2R; })
     .add("roll", TELEM_UNIT_RAD, 0.001f, [imuPRH] { return imuPRH(1) * D2R; });
 
   // Body: chassis (= IMU) pitch, + = nose down; neck relative to the chassis, + = forward
