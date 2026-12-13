@@ -30,6 +30,7 @@ correspondences"; say so in the lecture.
 | `slam.py` | The demo program with the plots |
 | `markers.py` | Printable markers (PDF, one per A4 page) |
 | `calibrate.py` | Camera calibration with a chessboard |
+| `lens.py` | The fisheye lens model, without OpenCV's angle limit |
 
 ## Setup
 
@@ -64,19 +65,23 @@ The mount (lens about 4.3 cm in front of and 5.1 cm above the headbox's pitch ax
 `--cam-x 0.043 --cam-z 0.051`.
 
 **Markers.** `python markers.py` writes 8 markers of 15 cm on A4. Print at 100 %, measure the black square, and
-mount them flat at head height around the room, 1 to 2 m apart. The HeadCam's lens sees about 150 degrees across,
-so one or two markers per wall are enough; but it makes them small in the image: at 800x600 a 15 cm marker is
-found reliably up to about 2.5 m, 18 cm (the most on A4) up to about 3 m, and 25 cm (`--paper a3 --size 0.25`)
-up to about 4 m (rendered fisheye images, so a little less in a real room; at 640x480 about 20 % less). Fewer, bigger markers are better.
+mount them flat at head height around the room, 1 to 2 m apart. The HeadCam's lens sees about 117 degrees across
+(sold as 160 degrees), so one or two markers per wall are enough; but it makes them small in the image: at
+800x600 a 15 cm marker is found reliably up to about 2.5 m, 18 cm (the most on A4) up to about 3 m, and 25 cm
+(`--paper a3 --size 0.25`) up to about 4 m. Those numbers come from rendered images of a 150 degree lens; the
+real one has about 10 % fewer pixels per degree straight ahead and more towards the sides, and a real room is
+harder than a rendering. At 640x480 about 20 % less. Fewer, bigger markers are better.
 
 **Calibration.** `python calibrate.py --cam http://<ip>:81/stream --fisheye` with a printed chessboard; it
-writes `calib.npz`, and slam.py takes the lens model from it. `--fisheye` is for the HeadCam's 160 degree lens
-(leave it out for ordinary lenses up to about 120 degrees). Take views all over the image, right into the
-corners, at different angles; then `u` shows the image with the distortion taken out: straight edges must look
-straight. The RMS error should be below 1 px. Without a calibration the ranges are only a guess (`--fisheye
---fov 150` for a guess with this lens). The markers are found in the raw fisheye image; only their corners are
-undistorted. On rendered fisheye images the bearings came out within 0.2 degrees across the whole image and the
-ranges within 1 to 3 %.
+writes `calib.npz`, and slam.py takes the lens model from it (run it from the same folder, or pass `--calib`).
+`--fisheye` is for the HeadCam's wide lens (117 degrees across, 138 diagonal) and other strongly distorting
+lenses. Take views all over the image, right into the corners, at different angles; then `u` shows the image
+with the distortion taken out: straight edges must look straight. The RMS error should be below 1 px (the
+HeadCam's: 0.23 px). Without a calibration the ranges are only a guess (`--fisheye --fov 120` for a guess with
+this lens). The markers are found in the raw fisheye image; only their corners are undistorted, with
+[lens.py](lens.py): OpenCV's own function for that stops at a fixed angle and is wrong by up to 3 degrees in the
+image corners of this lens. On rendered images with the HeadCam's calibration, the bearings came out within
+0.1 degrees across the whole image, corners included, and the ranges within 1 to 3 %.
 
 **Run:**
 ```

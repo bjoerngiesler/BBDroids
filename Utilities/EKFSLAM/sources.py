@@ -26,6 +26,7 @@ import numpy as np
 
 from ekf import wrap
 from kinematics import AttitudeHistory, CameraMount
+from lens import fisheye_undistort
 from timebase import ClockMap, MJPEGReader, ReorderBuffer, Unwrap
 
 # How much older an image is than its time says, by where the time came from (slam.py --latency overrides):
@@ -370,7 +371,7 @@ class MarkerDetector:
         self.obj = np.array([[-s, s, 0], [s, s, 0], [s, -s, 0], [-s, -s, 0]], dtype=np.float32)
         self.K, self.dist, model = load_calibration(calib) if calib else (None, None, None)
         self.fisheye = (model == 'fisheye') if model else fisheye
-        self.fov = fov if fov else (160.0 if self.fisheye else 60.0)
+        self.fov = fov if fov else (120.0 if self.fisheye else 60.0)
         self.mount = mount or CameraMount()
         self.max_range = max_range
 
@@ -390,8 +391,8 @@ class MarkerDetector:
         """(ok, rvec, tvec) of a marker from its 4 image corners."""
         cv2 = self.cv2
         if self.fisheye:
-            und = cv2.fisheye.undistortPoints(c.reshape(1, 4, 2).astype(np.float64), self.K, self.dist)
-            return cv2.solvePnP(self.obj, und.reshape(4, 2), np.eye(3), None, flags=cv2.SOLVEPNP_IPPE_SQUARE)
+            und = fisheye_undistort(c.reshape(4, 2), self.K, self.dist)     # lens.py: no limit at 90 degrees
+            return cv2.solvePnP(self.obj, und, np.eye(3), None, flags=cv2.SOLVEPNP_IPPE_SQUARE)
         return cv2.solvePnP(self.obj, c.reshape(4, 2), self.K, self.dist, flags=cv2.SOLVEPNP_IPPE_SQUARE)
 
     def draw_axes(self, img, rvec, tvec, length=0.05):

@@ -268,7 +268,7 @@ def main():
     ap.add_argument('--marker-size', type=float, default=0.15, help='printed marker side length in m (black square)')
     ap.add_argument('--calib', default='calib.npz', help='camera calibration from calibrate.py')
     ap.add_argument('--fov', type=float, default=None,
-                    help='without calibration: horizontal field of view to assume (deg; default 60, fisheye 160)')
+                    help='without calibration: horizontal field of view to assume (deg; default 60, fisheye 120)')
     ap.add_argument('--fisheye', action='store_true',
                     help='without calibration: assume a fisheye lens (a calibration file says its own model)')
     ap.add_argument('--cam-x', type=float, default=0.0, help='camera in front of the headbox pivot (m)')

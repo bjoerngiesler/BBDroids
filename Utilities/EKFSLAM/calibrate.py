@@ -11,14 +11,16 @@ view (only if the corners are found), c = calibrate and save (needs 10+ views), 
 distortion taken out (after c: straight edges must look straight), q = quit.
 Use the resolution you will use in the demo: the calibration is only valid for it.
 
---fisheye: for wide-angle lenses (the HeadCam's 160 degree lens), OpenCV's fisheye model. The ordinary model
-cannot describe a lens much wider than about 120 degrees. With a fisheye, take views right into the corners and
+--fisheye: for wide-angle lenses (the HeadCam's "160 degree" lens, measured: 117 degrees across, 138 diagonal),
+OpenCV's fisheye model. The ordinary model fits strongly distorting wide lenses poorly. With a fisheye, take views right into the corners and
 edges of the image too: the distortion there is what the calibration has to learn.
 """
 import argparse
 
 import cv2
 import numpy as np
+
+from lens import fisheye_rays
 
 
 def find_corners(gray, pattern, fisheye=False):
@@ -55,10 +57,13 @@ def calibrate(obj_pts, img_pts, size, fisheye=False):
 def field_of_view(K, dist, size, fisheye=False):
     """(horizontal, diagonal) field of view in degrees, through the distortion model."""
     w, h = size
-    pts = np.array([[[0, h / 2], [w, h / 2], [0, 0], [w, h]]], dtype=np.float64)
-    und = cv2.fisheye.undistortPoints(pts, K, dist) if fisheye else cv2.undistortPoints(pts, K, dist)
-    rays = np.concatenate([und.reshape(-1, 2), np.ones((4, 1))], axis=1)
-    rays /= np.linalg.norm(rays, axis=1, keepdims=True)
+    pts = np.array([[0, K[1, 2]], [w, K[1, 2]], [0, 0], [w, h]], dtype=np.float64)
+    if fisheye:
+        rays = fisheye_rays(pts, K, dist)          # lens.py: cv2.fisheye.undistortPoints() stops at 90 degrees
+    else:
+        und = cv2.undistortPoints(pts.reshape(1, -1, 2), K, dist)
+        rays = np.concatenate([und.reshape(-1, 2), np.ones((4, 1))], axis=1)
+        rays /= np.linalg.norm(rays, axis=1, keepdims=True)
     angle = lambda a, b: np.degrees(np.arccos(np.clip(rays[a] @ rays[b], -1, 1)))
     return angle(0, 1), angle(2, 3)
 
