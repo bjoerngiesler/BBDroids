@@ -6,7 +6,8 @@ clock. The laptop can then match images with telemetry exactly, without guessing
 
 ## What it does
 
-- **Stream:** `http://<ip>:81/stream`, MJPEG like the Arduino *CameraWebServer* example, VGA (640x480). Each
+- **Stream:** `http://<ip>:81/stream`, MJPEG like the Arduino *CameraWebServer* example, SVGA (800x600, the largest size the OV2640 reads out
+  in its fast mode). Each
   image carries `X-Timestamp` (this board's clock, seconds since boot, at the start of the frame), and, while
   synchronised with the droid, `X-Droid-Time` (the droid's `millis()` at the same moment, with fractions).
 - **Clock synchronisation:** NewDODroid writes its time since boot (microseconds, 64 bit) to the HeadCam over

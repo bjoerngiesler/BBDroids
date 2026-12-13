@@ -50,8 +50,8 @@ the link suffers, lower `--rate`.
 **Camera.** A XIAO ESP32S3 Sense with the [HeadCam](../HeadCam) firmware in the headbox, looking straight ahead:
 it stamps the images with the droid's clock (see Timing). Any ESP32 camera with the Arduino example
 *CameraWebServer* works too, with the camera's own time stamps.
-Set it to access point mode (or put it on a phone/laptop hotspot; it can't join eduroam), resolution VGA
-(640x480), and open `http://<ip>:81/stream` in a browser to check. Use the same resolution for calibration and
+Set it to access point mode (or put it on a phone/laptop hotspot; it can't join eduroam), resolution SVGA
+(800x600; HeadCam's default), and open `http://<ip>:81/stream` in a browser to check. Use the same resolution for calibration and
 the demo.
 
 **Where the camera goes.** The filter assumes the camera is fixed to the body. On D-O the HeadCam sits in the
@@ -65,9 +65,9 @@ The mount (lens about 4.3 cm in front of and 5.1 cm above the headbox's pitch ax
 
 **Markers.** `python markers.py` writes 8 markers of 15 cm on A4. Print at 100 %, measure the black square, and
 mount them flat at head height around the room, 1 to 2 m apart. The HeadCam's lens sees about 150 degrees across,
-so one or two markers per wall are enough; but it makes them small in the image: at 640x480 a 15 cm marker is
-found reliably up to about 2 m, 18 cm (the most on A4) up to about 2.5 m, and 25 cm (`--paper a3 --size 0.25`)
-up to about 3.5 m (rendered fisheye images, so a little less in a real room). Fewer, bigger markers are better.
+so one or two markers per wall are enough; but it makes them small in the image: at 800x600 a 15 cm marker is
+found reliably up to about 2.5 m, 18 cm (the most on A4) up to about 3 m, and 25 cm (`--paper a3 --size 0.25`)
+up to about 4 m (rendered fisheye images, so a little less in a real room; at 640x480 about 20 % less). Fewer, bigger markers are better.
 
 **Calibration.** `python calibrate.py --cam http://<ip>:81/stream --fisheye` with a printed chessboard; it
 writes `calib.npz`, and slam.py takes the lens model from it. `--fisheye` is for the HeadCam's 160 degree lens
