@@ -44,6 +44,7 @@ R_OPT = np.array([[0, 0, 1],
 class CameraMount:
     neck_length: float = 0.157   # m, axle to the headbox pivot (D-O model)
     x: float = 0.0               # m, camera in front of the headbox pivot
+    y: float = 0.0               # m, camera left of the droid's centre line
     z: float = 0.0               # m, camera above the headbox pivot
     yaw: float = 0.0             # rad, + = looking left
     pitch: float = 0.0           # rad, + = looking down
@@ -51,7 +52,7 @@ class CameraMount:
     def camera_pose(self, pitch=0.0, roll=0.0, neck=0.0):
         """(position, rotation) of the camera in the level frame at the axle."""
         R_body = Ry(pitch) @ Rx(roll)
-        p_body = Ry(neck) @ np.array([0, 0, self.neck_length]) + np.array([self.x, 0, self.z])
+        p_body = Ry(neck) @ np.array([0, 0, self.neck_length]) + np.array([self.x, self.y, self.z])
         R_cam = R_body @ Rz(self.yaw) @ Ry(self.pitch) @ R_OPT
         return R_body @ p_body, R_cam
 

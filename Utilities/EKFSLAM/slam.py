@@ -267,7 +267,12 @@ def main():
     ap.add_argument('--rate', type=int, default=20, help='telemetry rate in Hz (default 20)')
     ap.add_argument('--marker-size', type=float, default=0.15, help='printed marker side length in m (black square)')
     ap.add_argument('--calib', default='calib.npz', help='camera calibration from calibrate.py')
+    ap.add_argument('--fov', type=float, default=None,
+                    help='without calibration: horizontal field of view to assume (deg; default 60, fisheye 160)')
+    ap.add_argument('--fisheye', action='store_true',
+                    help='without calibration: assume a fisheye lens (a calibration file says its own model)')
     ap.add_argument('--cam-x', type=float, default=0.0, help='camera in front of the headbox pivot (m)')
+    ap.add_argument('--cam-y', type=float, default=0.0, help='camera left of the centre line (m)')
     ap.add_argument('--cam-z', type=float, default=0.0, help='camera above the headbox pivot (m)')
     ap.add_argument('--cam-yaw', type=float, default=0.0, help='camera yaw (deg, + = looking left)')
     ap.add_argument('--cam-pitch', type=float, default=0.0, help='camera pitch in the headbox (deg, + = looking down)')
@@ -291,7 +296,7 @@ def main():
     a = ap.parse_args()
 
     ekf_args = {'gate': None if a.no_gate else 9.21, 'heading': a.heading}
-    mount = CameraMount(neck_length=a.neck_length, x=a.cam_x, z=a.cam_z, yaw=math.radians(a.cam_yaw),
+    mount = CameraMount(neck_length=a.neck_length, x=a.cam_x, y=a.cam_y, z=a.cam_z, yaw=math.radians(a.cam_yaw),
                         pitch=math.radians(a.cam_pitch))
     start, truth = (0.0, 0.0, 0.0), None
     if a.mode == 'sim':
@@ -308,7 +313,7 @@ def main():
         if a.video:
             writer = _LazyWriter(a.video)
         src = LiveSource(a.port, a.cam, a.rate, hold=a.hold, latency=a.latency, marker_size=a.marker_size,
-                         calib=a.calib, mount=mount, writer=writer)
+                         calib=a.calib, fov=a.fov, fisheye=a.fisheye, mount=mount, writer=writer)
     rec = Recorder(a.record) if a.record else None
     Demo(src, ekf_args, rec, start, truth, mount, a.kinematics, a.track).run()
 

@@ -352,29 +352,65 @@ class MarkerDetector:
     Camera frame (OpenCV): X right, Y down, Z forward. Robot frame (REP-103): x forward, y left.
     mount: where the camera sits (kinematics.CameraMount); range and bearing are for the droid standing upright
     with the neck straight -- slam.py --kinematics recomputes them from the raw positions with the real attitude.
-    Without a calibration file the focal length is guessed from a 60 degree horizontal field of view.
+    The lens model comes from the calibration file (calibrate.py, ordinary or --fisheye). Without one the focal
+    length is guessed from fov (horizontal, degrees), for an ordinary lens or, with fisheye, an equidistant one.
+    A fisheye image is not undistorted as a whole: the markers are found in the raw image, and only their corners
+    are undistorted, then the pose is solved on those.
     """
 
-    def __init__(self, marker_size=0.15, calib='calib.npz', dictionary='DICT_4X4_50', mount=None, max_range=5.0):
+    def __init__(self, marker_size=0.15, calib='calib.npz', dictionary='DICT_4X4_50', mount=None, max_range=5.0,
+                 fov=None, fisheye=False):
         import cv2
         self.cv2 = cv2
+        params = cv2.aruco.DetectorParameters()
+        params.cornerRefinementMethod = cv2.aruco.CORNER_REFINE_SUBPIX    # small, distorted markers: every px counts
         self.detector = cv2.aruco.ArucoDetector(cv2.aruco.getPredefinedDictionary(getattr(cv2.aruco, dictionary)),
-                                                cv2.aruco.DetectorParameters())
+                                                params)
         s = marker_size / 2
         self.obj = np.array([[-s, s, 0], [s, s, 0], [s, -s, 0], [-s, -s, 0]], dtype=np.float32)
-        self.K, self.dist = load_calibration(calib) if calib else (None, None)
+        self.K, self.dist, model = load_calibration(calib) if calib else (None, None, None)
+        self.fisheye = (model == 'fisheye') if model else fisheye
+        self.fov = fov if fov else (160.0 if self.fisheye else 60.0)
         self.mount = mount or CameraMount()
         self.max_range = max_range
+
+    def guess_intrinsics(self, w, h):
+        half = math.radians(self.fov) / 2
+        if self.fisheye:
+            f = (w / 2) / half                     # equidistant: r = f * angle
+            self.dist = np.zeros(4)
+        else:
+            f = (w / 2) / math.tan(half)
+            self.dist = np.zeros(5)
+        self.K = np.array([[f, 0, w / 2], [0, f, h / 2], [0, 0, 1]])
+        print(f'No calibration: assuming f = {f:.0f} px for {w}x{h} ({"fisheye, " if self.fisheye else ""}'
+              f'{self.fov:.0f} deg). Run calibrate.py for real ranges.')
+
+    def solve(self, c):
+        """(ok, rvec, tvec) of a marker from its 4 image corners."""
+        cv2 = self.cv2
+        if self.fisheye:
+            und = cv2.fisheye.undistortPoints(c.reshape(1, 4, 2).astype(np.float64), self.K, self.dist)
+            return cv2.solvePnP(self.obj, und.reshape(4, 2), np.eye(3), None, flags=cv2.SOLVEPNP_IPPE_SQUARE)
+        return cv2.solvePnP(self.obj, c.reshape(4, 2), self.K, self.dist, flags=cv2.SOLVEPNP_IPPE_SQUARE)
+
+    def draw_axes(self, img, rvec, tvec, length=0.05):
+        cv2 = self.cv2
+        if not self.fisheye:
+            cv2.drawFrameAxes(img, self.K, self.dist, rvec, tvec, length)
+            return
+        pts = np.array([[[0, 0, 0], [length, 0, 0], [0, length, 0], [0, 0, length]]], dtype=np.float64)
+        p, _ = cv2.fisheye.projectPoints(pts, rvec, tvec, self.K, self.dist)
+        p = p.reshape(-1, 2).astype(int)
+        for end, colour in ((1, (0, 0, 255)), (2, (0, 255, 0)), (3, (255, 0, 0))):
+            cv2.line(img, tuple(int(v) for v in p[0]), tuple(int(v) for v in p[end]), colour, 2)
 
     def measure(self, img, annotate=True):
         """([(id, r, b), ...], [(id, X, Y, Z), ...]) for the markers in img (BGR); draws them in if annotate."""
         cv2 = self.cv2
         if self.K is None:
             h, w = img.shape[:2]
-            f = (w / 2) / math.tan(math.radians(30))
-            self.K = np.array([[f, 0, w / 2], [0, f, h / 2], [0, 0, 1]])
-            self.dist = np.zeros(5)
-            print(f'No calibration: assuming f = {f:.0f} px for {w}x{h}. Run calibrate.py for real ranges.')
+            self.guess_intrinsics(w, h)
         corners, ids, _ = self.detector.detectMarkers(img)
         z, raw = [], []
         if ids is None:
@@ -382,7 +418,7 @@ class MarkerDetector:
         if annotate:
             cv2.aruco.drawDetectedMarkers(img, corners, ids)
         for c, mid in zip(corners, ids.flatten()):
-            ok, rvec, tvec = cv2.solvePnP(self.obj, c.reshape(4, 2), self.K, self.dist, flags=cv2.SOLVEPNP_IPPE_SQUARE)
+            ok, rvec, tvec = self.solve(c)
             if not ok:
                 continue
             t3 = [float(v) for v in tvec.flatten()]
@@ -392,7 +428,7 @@ class MarkerDetector:
             z.append((int(mid), r, b))
             raw.append((int(mid), *t3))
             if annotate:
-                cv2.drawFrameAxes(img, self.K, self.dist, rvec, tvec, 0.05)
+                self.draw_axes(img, rvec, tvec)
                 p = c.reshape(4, 2).mean(axis=0).astype(int)
                 cv2.putText(img, f'{r:.2f} m {math.degrees(b):+.0f} deg', (int(p[0]) - 40, int(p[1]) + 30),
                             cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 255, 255), 1)
@@ -502,11 +538,13 @@ class MarkerCamera(threading.Thread):
 
 
 def load_calibration(path):
+    """(K, dist, model) from calibrate.py's file; model is 'pinhole' or 'fisheye' (files without one: pinhole)."""
     try:
         c = np.load(path)
-        return c['K'], c['dist']
+        model = str(c['model']) if 'model' in c.files else 'pinhole'
+        return c['K'], c['dist'], model
     except (OSError, KeyError):
-        return None, None
+        return None, None, None
 
 
 class LiveSource:

@@ -54,18 +54,29 @@ Set it to access point mode (or put it on a phone/laptop hotspot; it can't join 
 (640x480), and open `http://<ip>:81/stream` in a browser to check. Use the same resolution for calibration and
 the demo.
 
-**Where the camera goes.** The filter assumes the camera is fixed to the body. The headbox is: the neck's
-parallel linkage keeps it parallel to the chassis, so it only pitches with the body (balancing) and moves a
-little with the neck, which hardly changes the bearings. If the camera goes into the head instead, switch off
-the head animation for the demo (`FreeAnim.head_heading_turn`, `FreeAnim.head_roll_turn`,
-`FreeAnim.head_pitch_spd_sp` = 0) and don't move the head with the sticks.
+**Where the camera goes.** The filter assumes the camera is fixed to the body. On D-O the HeadCam sits in the
+headbox, behind the engraved ring on its front face. The headbox only pitches: it is fixed to the neck, and its
+own servo pitches it back to horizontal as the neck pitches in the body (from the droid's parameters, without an
+IMU of its own). The head's yaw and roll servos sit above it and don't move it, so the head animation can stay
+on. `kinematics.py` models the headbox as parallel to the chassis; where the servo doesn't quite cancel the
+neck's angle, the camera pitches a little, which changes the ranges a little and the bearings hardly at all.
+The mount (lens about 4.3 cm in front of and 5.1 cm above the headbox's pitch axis, on the centre line):
+`--cam-x 0.043 --cam-z 0.051`.
 
-**Markers.** `python markers.py` writes 8 markers of 15 cm. Print at 100 %, measure the black square, and mount
-them flat at head height around the room, 1 to 2 m apart. The camera sees about 60 degrees, so put enough on
-each wall that D-O sees one or two most of the time.
+**Markers.** `python markers.py` writes 8 markers of 15 cm on A4. Print at 100 %, measure the black square, and
+mount them flat at head height around the room, 1 to 2 m apart. The HeadCam's lens sees about 150 degrees across,
+so one or two markers per wall are enough; but it makes them small in the image: at 640x480 a 15 cm marker is
+found reliably up to about 2 m, 18 cm (the most on A4) up to about 2.5 m, and 25 cm (`--paper a3 --size 0.25`)
+up to about 3.5 m (rendered fisheye images, so a little less in a real room). Fewer, bigger markers are better.
 
-**Calibration.** `python calibrate.py --cam http://<ip>:81/stream` with a printed chessboard; it writes
-`calib.npz`. Without it the ranges are only a guess.
+**Calibration.** `python calibrate.py --cam http://<ip>:81/stream --fisheye` with a printed chessboard; it
+writes `calib.npz`, and slam.py takes the lens model from it. `--fisheye` is for the HeadCam's 160 degree lens
+(leave it out for ordinary lenses up to about 120 degrees). Take views all over the image, right into the
+corners, at different angles; then `u` shows the image with the distortion taken out: straight edges must look
+straight. The RMS error should be below 1 px. Without a calibration the ranges are only a guess (`--fisheye
+--fov 150` for a guess with this lens). The markers are found in the raw fisheye image; only their corners are
+undistorted. On rendered fisheye images the bearings came out within 0.2 degrees across the whole image and the
+ranges within 1 to 3 %.
 
 **Run:**
 ```
@@ -141,8 +152,8 @@ interpolated to the moment the image was taken (see Timing). With a wrong image 
 pitch from the wrong moment of the wobble and helps little. The recording keeps the raw positions, so
 `replay --kinematics --latency ...` tries other latencies afterwards.
 
-The mount: `--cam-x`/`--cam-z` from the headbox pivot (the neck's upper axis), `--cam-pitch` if the camera
-looks down, `--neck-length` if your neck differs from the model's.
+The mount: `--cam-x`/`--cam-y`/`--cam-z` from the headbox pivot (the neck's upper axis; y + = left of the
+centre line), `--cam-pitch` if the camera looks down, `--neck-length` if your neck differs from the model's.
 
 `slam.py sim --body` simulates the body (balancing wobble, swinging neck, markers at 10 to 60 cm, 150 ms
 latency). The correction is exact there: without measurement noise it takes the range error from 3 to 5 cm
