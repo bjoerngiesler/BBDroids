@@ -4,6 +4,8 @@
 #include "BB8Sound.h"
 #include <SAMD_PWM.h>
 
+static const char* REMOTE_STATE_KEY = "bbr.state";   // BBRemotes' stored state in bb::FlashStore
+
 
 BB8 BB8::bb8;
 BB8Params BB8::params_;
@@ -68,82 +70,27 @@ BB8::BB8():
   setLED(LED_COMM, OFF);
   setLED(LED_DRIVE, OFF);
   commLEDOn_ = false;
-  msLastLeftCtrlPacket_ = msLastRightCtrlPacket_ = msLastPrimaryCtrlPacket_ = 0;
+  receiver_ = nullptr;
+  remTurn_ = remVel_ = remP_ = remR_ = remH_ = remHeadCtl_ = 0;
+  commOK_ = false;
+  driveBtnPressed_[0] = driveBtnPressed_[1] = false;
+  msSinceDriveInput_ = 0;
   velGoal_ = velRamped_ = accelCmdFilt_ = speedErr_ = 0;
 }
 
-Result BB8::initialize() {
-  addParameter("body_roll_range", "Body roll servo plus-minus range", params_.bodyRollRange);
-  addParameter("body_roll_offset", "Body roll servo offset", params_.bodyRollOffset);
-  addParameter("body_roll_vel", "Velocity for roll servo", params_.bodyRollVel);
-  addParameter("body_roll_accel", "Acceleration for roll servo", params_.bodyRollAccel);
-  addParameter("dome_pitch_range", "Body roll servo plus-minus range",  params_.domePitchRange);
-  addParameter("dome_pitch_offset", "Plus-minus range for the body roll servo",  params_.domePitchOffset);
-  addParameter("dome_pitch_vel", "Velocity for dome pitch servo", params_.domePitchVel);
-  addParameter("dome_heading_range", "Plus-minus range for the body roll servo",  params_.domeHeadingRange);
-  addParameter("dome_heading_offset", "Plus-minus range for the body roll servo",  params_.domeHeadingOffset);
-  addParameter("dome_heading_vel", "Velocity for dome heading servo", params_.domeHeadingVel);
-  addParameter("dome_roll_range", "Plus-minus range for the body roll servo",  params_.domeRollRange);
-  addParameter("dome_roll_offset", "Plus-minus range for the body roll servo",  params_.domeRollOffset);
-  addParameter("dome_roll_vel", "Velocity for dome roll servo", params_.domeRollVel);
-
-  addParameter("drive_speed_kp", "Proportional constant for drive speed controller", params_.driveSpeedKp);
-  addParameter("drive_speed_ki", "Integral constant for drive speed controller", params_.driveSpeedKi);
-  addParameter("drive_speed_kd", "Derivative constant for drive speed controller", params_.driveSpeedKd);
-
-  addParameter("bal_kp", "Proportional constant for drive balance controller", params_.balKp);
-  addParameter("bal_ki", "Integral constant for drive balance controller", params_.balKi);
-  addParameter("bal_kd", "Derivative constant for drive balance controller", params_.balKd);
-
-  addParameter("roll_kp", "Roll controller P gain (deg body tilt per deg roll error)", params_.rollKp);
-  addParameter("roll_ki", "Roll controller I gain (deg body tilt per deg*s roll error)", params_.rollKi);
-  addParameter("roll_kd", "Roll controller damping on gyro roll rate (deg body tilt per deg/s)", params_.rollKd);
-  addParameter("roll_kff", "Roll controller feedforward from roll goal (1.0 = like roll_direct)", params_.rollKff);
-  addParameter("roll_kd_speed", "Roll: above this speed (mm/s), roll_kd is scaled by roll_kd_speed/|speed| (0 = off)", params_.rollKdSpeed);
-  addParameter("roll_ibleed_tau", "Roll: time constant for bleeding the I state when returning towards zero (0 = off)", params_.rollIBleedTau);
-  addParameter("roll_return_window", "Roll: seconds after a stick move towards center during which the I bleed is active", params_.rollReturnWindow);
-  addParameter("roll_shaper", "Roll goal input shaper: 0 = off, 1 = ZV, 2 = ZVD", params_.rollShaper, 0, 2);
-  addParameter("roll_shaper_t", "Roll goal input shaper period in seconds (max 4)", params_.rollShaperT, 0, 4);
-
-  addParameter("auto_pos_kp", "Proportional constant for position PID controller", params_.autoPosKp, -INT_MAX, INT_MAX);
-  addParameter("auto_pos_ki", "Integrative constant for position PID controller", params_.autoPosKi, -INT_MAX, INT_MAX);
-  addParameter("auto_pos_kd", "Derivative constant for position PID controller", params_.autoPosKd, -INT_MAX, INT_MAX);
-
-  addParameter("pos_kp", "Proportional constant for position PID controller", params_.posKp, -INT_MAX, INT_MAX);
-  addParameter("pos_ki", "Integrative constant for position PID controller", params_.posKi, -INT_MAX, INT_MAX);
-  addParameter("pos_kd", "Derivative constant for position PID controller", params_.posKd, -INT_MAX, INT_MAX);
-
-  addParameter("roll_direct", "Set to true for direct roll servo control, false for PID control", params_.rollDirect);
-  addParameter("roll_inhibit", "Set to true to inhibit roll controller output (but continue updating, for debugging)", params_.rollInhibit);
-  addParameter("roll_debug", "Set to true to debug roll controller", params_.rollDebug);
-  addParameter("auto_pos_control", "Automatically switch to position control", params_.autoPosControl);
-  addParameter("auto_pos_max_speed", "Auto position: switch only below this measured speed in mm/s (0 = no condition)", params_.autoPosMaxSpeed);
-  addParameter("auto_pos_max_wait", "Auto position: switch at the latest this many seconds after the 500 ms delay", params_.autoPosMaxWait);
-
-  addParameter("drive_speed_deadband", "Deadband for drive speed controller", params_.driveSpeedDeadband);
-  addParameter("drive_accel_max", "Ramp on the remote speed setpoint in mm/s^2 (0 = off)", params_.driveAccelMax);
-  addParameter("drive_decel_max", "Ramp while braking in mm/s^2 (0 = same as drive_accel_max)", params_.driveDecelMax);
-  addParameter("drive_speed_imax", "Max I share of the drive speed controller in PWM (bounds ki*errI)", params_.driveSpeedIMax);
-  addParameter("drive_speed_max", "Max speed for drive controller", params_.driveSpeedMax);
-  addParameter("roll_angle_max", "Maximum roll angle settable by remote", params_.rollAngleMax);
-
-  addParameter("roll_imax", "Max integral error for roll controller", params_.rollIMax);
-  addParameter("roll_torque_percent", "Abort roll motion if this percentage of torque is exceeded", params_.rollTorquePercent);
-
-  addParameter("dome_heading_servo_reverse", "Reverse the dome heading servo", params_.domeHeadingServoReverse);
-  addParameter("dome_roll_servo_reverse", "Reverse the dome roll servo", params_.domeRollServoReverse);
-  addParameter("dome_pitch_servo_reverse", "Reverse the dome pitch servo", params_.domePitchServoReverse);
-  addParameter("body_roll_servo_reverse", "Reverse the body roll servo", params_.bodyRollServoReverse);
-
-  addParameter("fa_speed_sp_to_dome", "Factor to add forward speed setpoint to dome pitch", params_.faSpeedSPToDome);
-  addParameter("fa_roll_sp_to_dome", "Factor to add roll setpoint to dome roll", params_.faRollSPToDome);
-  addParameter("fa_dome_pitch_to_weight", "Balance setpoint shift (deg pendulum) per deg of measured dome pitch around sphere center (0 = off)", params_.faDomePitchToWeight);
-  addParameter("fa_dome_roll_to_weight", "Counterweight tilt per degree of measured dome roll, both around sphere center (0 = off)", params_.faDomeRollToWeight);
-  addParameter("fa_accel_to_dome", "Dome pitch (deg around sphere center) per m/s^2 commanded acceleration (0 = off)", params_.faAccelToDome);
-  addParameter("dome_accel_tau", "Low-pass time constant (s) on commanded acceleration for fa_accel_to_dome", params_.domeAccelTau);
-  addParameter("dome_remote_rate", "Slew limit on the remote dome pitch/roll command in deg/s around the sphere center (0 = off)", params_.domeRemoteRate);
-  addParameter("fa_dome_sp_accel", "Dome pitch (servo deg) per mm/s of speed error, setpoint minus measured (0 = off)", params_.faDomeSPAccel);
-  addParameter("dome_comp_remote_only", "fa_dome_pitch_to_weight acts only on the remote share of dome pitch", params_.domeCompRemoteOnly);
+Result BB8::initialize(Uart* remoteUart) {
+  // Parameters: served to Monaco Deck and the remotes by BBRemotes, saved on their "save" (or the console's
+  // store) to flash. Loaded before the controllers are set up from them (start(), setControlParameters()).
+  registerParameters();
+  bb::FlashStore::store.begin();
+  bb::rmt::ParameterRegistry& registry = bb::rmt::ParameterRegistry::global();
+  registry.setStorageFunctions(
+    [](const std::string& key, void* data, size_t maxSize) { return bb::FlashStore::store.read(key.c_str(), data, maxSize); },
+    [](const std::string& key, const void* data, size_t size) { return bb::FlashStore::store.write(key.c_str(), data, size); });
+  registry.load();
+  registry.setChangeCallback([this](bb::rmt::ParameterGroup&, bb::rmt::Parameter&, bb::rmt::Parameter::Source) {
+    applyParameters();
+  });
 
   configureTimers();
   driveMotor_.setCustomAnalogWrite(&customAnalogWrite);
@@ -161,7 +108,47 @@ Result BB8::initialize() {
   rollController_.setRollGoal(0.0);
   rollController_.setGoal(0.0);
 
-  setPacketSource(PACKET_SOURCE_DROID);
+  // Monaco over XBee. Input names and default mixes as in the BB-8 simulation (BBDroids Simulator, plugins/bb8)
+  // and D-O: axes 0-4 are the primary remote's stick and pots, 13 and 15 its buttons; SECONDARY_ADD + n the
+  // secondary remote's.
+  protocol_.init("BB8Droid", DEFAULT_RCHAN, DEFAULT_RPAN, remoteUart);
+  protocol_.setBuilderId(BUILDER_ID);
+  protocol_.setStationId(DROID_ID);
+  protocol_.setDroidType(bb::rmt::DROID_TYPE_BALANCING_2AXIS); // goes out in discovery and with the model query
+  protocol_.setModelName("BB8");                       // Monaco Deck loads BB8/model.urdf
+  receiver_ = protocol_.createReceiver();
+  if(receiver_ == nullptr) {
+    bb::printf("Could not create receiver\n");
+    return RES_SUBSYS_HW_DEPENDENCY_MISSING;
+  }
+
+  uint8_t turnInput = receiver_->addInput("turn", remTurn_);        // body lean
+  uint8_t velInput = receiver_->addInput("vel", remVel_);
+  uint8_t headPInput = receiver_->addInput("headP", remP_);         // dome, while headAnneal is held
+  uint8_t headRInput = receiver_->addInput("headR", remR_);
+  uint8_t headHInput = receiver_->addInput("headH", remH_);
+  uint8_t headCtlInput = receiver_->addInput("headAnneal", remHeadCtl_); // held: the dome follows; released: back to center
+  uint8_t primDMI = receiver_->addInput("drvVel", [this](float v) { driveButtonCB(v, true); });
+  uint8_t secDMI = receiver_->addInput("drvPos", [this](float v) { driveButtonCB(v, false); });
+
+  receiver_->setMix(turnInput, AxisMix(0, INTERP_LIN_CENTERED));
+  receiver_->setMix(velInput, AxisMix(1, INTERP_LIN_CENTERED));
+  receiver_->setMix(headPInput, AxisMix(2, INTERP_LIN_CENTERED));
+  receiver_->setMix(headRInput, AxisMix(3, INTERP_LIN_CENTERED));
+  receiver_->setMix(headHInput, AxisMix(4, INTERP_LIN_CENTERED));
+  receiver_->setMix(headCtlInput, AxisMix(13, INTERP_LIN_POSITIVE));
+  receiver_->setMix(primDMI, AxisMix(15, INTERP_LIN_POSITIVE));
+  receiver_->setMix(secDMI, AxisMix(15+SECONDARY_ADD, INTERP_LIN_POSITIVE));
+
+  protocol_.setCommTimeoutWatchdog(0.5, [this](Protocol* p, float s) { commTimeoutCB(p, s); });
+  receiver_->setDataFinishedCallback([this](const NodeAddr& addr, uint8_t seqnum) { dataFinishedCB(addr, seqnum); });
+
+  // Pairing, mixes (also those changed from a remote) and the channel survive restarts, not uploads (an upload
+  // erases the MKR's flash). A state of another size (a BBRemotes update changed it) isn't loaded.
+  protocol_.setStorageFunctions(
+    [](void* data, size_t size) { return bb::FlashStore::store.read(REMOTE_STATE_KEY, data, size) == int(size); },
+    [](const void* data, size_t size) { return bb::FlashStore::store.write(REMOTE_STATE_KEY, data, size); });
+  protocol_.restore();
 
   return Subsystem::initialize();
 }
@@ -171,10 +158,6 @@ Result BB8::start(ConsoleStream *stream) {
   runningStatus_ = false;
   operationStatus_ = RES_OK;
   mode_ = MODE_SPEED_ROLL_CONTROL;
-  bb::XBee::xbee.addPacketReceiver(this);
-  packetsReceived_ = packetsMissed_ = 0;
-  memset((uint8_t *)&lastPrimaryCtrlPacket_, 0, sizeof(lastPrimaryCtrlPacket_));
-  packetTimeout_ = 0;
 
   imu_.begin(IMU_ADDR);
   imu_.setRotationAroundZ(bb::IMU::ROTATE_90);
@@ -212,7 +195,6 @@ Result BB8::stop(ConsoleStream *stream) {
   (void)stream;
   started_ = false;
   operationStatus_ = RES_SUBSYS_NOT_STARTED;
-  bb::XBee::xbee.removePacketReceiver(this);
 
   // step() is no longer called once stopped, so nothing would update the motor or servos anymore -
   // make sure we don't leave the drive running at its last PWM.
@@ -231,6 +213,9 @@ Result BB8::stop(ConsoleStream *stream) {
 Result BB8::step() {
   static int stepcount = 0;
   Runloop::runloop.excuseOverrun();
+
+  protocol_.step();               // receives the remotes' inputs (callbacks, rem* values)
+  bb::FlashStore::store.step();   // writes changes to flash shortly after the last one
 
   imu_.update();
 
@@ -266,14 +251,12 @@ Result BB8::step() {
     Console::console.printfBroadcast("\r");
   }
 
-  if (packetTimeout_ > 0) packetTimeout_--;
-
-  fillAndSendStatePacket();
-
   return RES_OK;
 }
 
 bb::Result BB8::stepIfNotStarted() {
+  protocol_.step();               // pairing and parameters work without a started droid, too
+  bb::FlashStore::store.step();
   if(imu_.available()) imu_.update();
 #if 0
   leftEncoder_.update();
@@ -291,17 +274,7 @@ bb::Result BB8::stepIfNotStarted() {
 
 
 Result BB8::stepDriveMotor() {
-  unsigned long timeSinceLastPrimary = WRAPPEDDIFF(millis(), msLastPrimaryCtrlPacket_, ULONG_MAX);
-  if(timeSinceLastPrimary > 500) {
-    if(driveMode_ != DRIVE_OFF) {
-      LOG(LOG_INFO, "No control packet from primary in %ldms. Switching drive off.\n", timeSinceLastPrimary);
-      switchDrive(DRIVE_OFF);
-    }
-    // Remote lost: bring the body back upright and release the dome, so stepDome() anneals it
-    // back to center instead of holding the last remote pose (button3 would otherwise stay "held").
-    rollController_.setRollGoal(0.0f);
-    lastPrimaryCtrlPacket_.button3 = false;
-  }
+  stepRemoteInput();
 
   float dt = Runloop::runloop.cycleTimeSeconds();
 
@@ -424,7 +397,20 @@ Result BB8::stepDome() {
     bb::Servos::servos.setGoalPos(DOME_ROLL_SERVO, domeRoll);
   }
   
-  if(lastPrimaryCtrlPacket_.button3 == false && (float(millis())/1000.0f > annealTime_ + params_.faDomeAnnealDelay)) {
+  // headAnneal held: the dome follows the remote (+-1 = +-180 servo degrees), and the speed at which it returns
+  // to center once released is set from where it is. Released (or the remote lost): back to center after
+  // fa_dome_anneal_delay, within fa_dome_anneal_time.
+  bool headHeld = commOK_ && remHeadCtl_ > 0.5f;
+  if(headHeld) {
+    remoteR_ = remR_ * 180.0f;
+    remoteP_ = remP_ * 180.0f;
+    remoteH_ = remH_ * 180.0f;
+    annealR_ = fabs(remoteR_ / (params_.faDomeAnnealTime / bb::Runloop::runloop.cycleTimeSeconds()));
+    annealP_ = fabs(remoteP_ / (params_.faDomeAnnealTime / bb::Runloop::runloop.cycleTimeSeconds()));
+    annealH_ = fabs(remoteH_ / (params_.faDomeAnnealTime / bb::Runloop::runloop.cycleTimeSeconds()));
+  }
+
+  if(!headHeld && (float(millis())/1000.0f > annealTime_ + params_.faDomeAnnealDelay)) {
     if(remoteP_ > 0.5) {
       remoteP_ -= annealP_;
       if(remoteP_ < 0) remoteP_ = 0;
@@ -448,7 +434,7 @@ Result BB8::stepDome() {
       remoteR_ += annealR_;
       if(remoteR_ > 0) remoteR_ = 0;
     } else remoteR_ = 0;
-  } else if(lastPrimaryCtrlPacket_.button3 == true){
+  } else if(headHeld) {
     annealTime_ = float(millis()) / 1000.0f;
   }
 
@@ -478,14 +464,10 @@ Result BB8::setMode(BB8::Mode mode) {
   return RES_OK;
 }
 
-Result BB8::setParameterValue(const String& name, const String& stringVal) {
-  Result retval = Subsystem::setParameterValue(name, stringVal);
-  if(retval != RES_OK) return retval;
-
+// A parameter changed (from a remote, Monaco Deck or the console)
+void BB8::applyParameters() {
   setControlParameters();
-  setServoParameters();
-
-  return RES_OK;
+  if(bb::Servos::servos.isStarted()) setServoParameters();
 }
 
 void BB8::setControlParameters() {
@@ -722,118 +704,87 @@ void BB8::switchDrive(DriveMode mode) {
 }
 
 
-Result BB8::incomingControlPacket(const HWAddress& srcAddr, PacketSource source, uint8_t rssi, uint8_t seqnum, const ControlPacket& packet) {
-  if(commLEDOn_ == false) {
-    unsigned long ms = millis();
-    if(ms - msLastLeftCtrlPacket_ < 100) {
-      if(ms - msLastRightCtrlPacket_ < 100) {
-        // both coming in - white
-        setLED(LED_COMM, WHITE);
-      } else {
-        // Only left coming in - blue
-        setLED(LED_COMM, BLUE);
+// The remotes' inputs, once per control cycle (the receiver updates them in protocol_.step())
+void BB8::stepRemoteInput() {
+  if(!commOK_) {   // remote lost (commTimeoutCB switched the drive off): bring the body back upright
+    rollController_.setRollGoal(0.0f);
+    return;
+  }
+
+  if(driveMode_ != DRIVE_OFF) {
+    float vel = remVel_;
+
+    // In DRIVE_VEL, if no drive input for a while, switch to AUTO_POS if enabled
+    // No drive input = stick within drive_deadband (exact zero rarely happens with a real stick)
+    if(fabs(vel) <= params_.driveSpeedDeadband && params_.autoPosControl == true) {
+      // Switch 500 ms after the last input, but only once the droid has (nearly) stopped: the goal is the
+      // position at the switch, so switching while still rolling makes it overshoot and pull back (about
+      // 220 mm from 0.86 m/s in the simulation). On a slope DRIVE_VEL never gets slow, hence the max wait.
+      unsigned long msNoInput = WRAPPEDDIFF(millis(), msSinceDriveInput_, ULONG_MAX);
+      bool slow = params_.autoPosMaxSpeed <= 0 || fabs(driveEncoder_.presentSpeed()) <= params_.autoPosMaxSpeed ||
+                  msNoInput > 500 + (unsigned long)(params_.autoPosMaxWait * 1000);
+      if(msNoInput > 500 && slow && driveMode_ == DRIVE_VEL) {
+        switchDrive(DRIVE_AUTO_POS);
       }
-    } else {
-      // Only right coming in - green
-      setLED(LED_COMM, GREEN);
+    } else { // We have drive input - switch to velocity control mode
+      if(driveMode_ == DRIVE_AUTO_POS) {
+        switchDrive(DRIVE_VEL);
+      }
+      msSinceDriveInput_ = millis();
     }
-  
+
+    if(driveMode_ == DRIVE_VEL) {
+      if(fabs(vel) <= params_.driveSpeedDeadband) vel = 0;
+      else vel *= params_.driveSpeedMax;
+      velGoal_ = vel; // ramped and applied below
+    } else if(driveMode_ == DRIVE_POS) {
+      float posDelta = remVel_ * 1000;
+      posController_.setGoal(posControllerZero_ + posDelta);
+    }
+  }
+
+  // In roll_direct mode the servo is commanded from stepRollMotor() using this goal.
+  rollController_.setRollGoal(-remTurn_ * params_.rollAngleMax);
+}
+
+// Drive button, on press: primary toggles the drive between off and velocity (or auto position, if
+// auto_pos_control is on), secondary between off and position. Not in MODE_OFF.
+void BB8::driveButtonCB(float val, bool primary) {
+  bool& pressed = driveBtnPressed_[primary ? 0 : 1];
+  if(!pressed && val > 0.5f) {
+    pressed = true;
+    if(mode_ == MODE_OFF) return;
+    if(primary) {
+      if(driveMode_ == DRIVE_OFF || driveMode_ == DRIVE_POS) switchDrive(params_.autoPosControl ? DRIVE_AUTO_POS : DRIVE_VEL);
+      else switchDrive(DRIVE_OFF);
+    } else {
+      if(driveMode_ != DRIVE_POS) switchDrive(DRIVE_POS);
+      else switchDrive(DRIVE_OFF);
+    }
+  } else if(pressed && val < 0.5f) {
+    pressed = false;
+  }
+}
+
+void BB8::commTimeoutCB(Protocol* proto, float seconds) {
+  (void)proto;
+  if(driveMode_ != DRIVE_OFF) {
+    LOG(LOG_ERROR, "No control packet since %f seconds - switching drive system off\n", seconds);
+    switchDrive(DRIVE_OFF);
+  }
+  commOK_ = false;
+  setLED(LED_COMM, RED);
+}
+
+// After every control packet: the comm LED blinks while packets come in
+void BB8::dataFinishedCB(const NodeAddr& addr, uint8_t seqnum) {
+  (void)addr; (void)seqnum;
+  commOK_ = true;
+  if(commLEDOn_ == false) {
+    setLED(LED_COMM, WHITE);
     commLEDOn_ = true;
     Runloop::runloop.scheduleTimedCallback(100, [=]{ setLED(LED_COMM, OFF); commLEDOn_ = false; });
   }
-
-  // Check for duplicates and lost packets
-  if(source == PACKET_SOURCE_LEFT_REMOTE) {
-    if(seqnum == lastLeftSeqnum_) return RES_OK; // duplicate
-    if(WRAPPEDDIFF(seqnum, lastLeftSeqnum_, 8) != 1) {
-      LOG(LOG_WARN, "Left control packet: seqnum %d, last %d, lost %d packets!\n", 
-                    seqnum, lastLeftSeqnum_, WRAPPEDDIFF(seqnum, lastLeftSeqnum_, 8)-1);
-    }
-    lastLeftSeqnum_ = seqnum;
-    numLeftCtrlPackets_++;
-    msLastLeftCtrlPacket_ = millis();
-  } else if(source == PACKET_SOURCE_RIGHT_REMOTE) {
-    if(seqnum == lastRightSeqnum_) return RES_OK; // duplicate
-    if(WRAPPEDDIFF(seqnum, lastRightSeqnum_, 8) != 1) {
-      LOG(LOG_WARN, "Right control packet: seqnum %d, last %d, lost %d packets!\n", 
-                    seqnum, lastRightSeqnum_, WRAPPEDDIFF(seqnum, lastRightSeqnum_, 8)-1);
-    }
-    lastRightSeqnum_ = seqnum;
-    numRightCtrlPackets_++;
-    msLastRightCtrlPacket_ = millis();
-  } else {
-    LOG(LOG_ERROR, "Control packet from unknown source %d\n", source);
-    return RES_SUBSYS_COMM_ERROR;
-  }
-
-  if(packet.primary == true) {
-    msLastPrimaryCtrlPacket_ = millis();
-    
-    // Joystick button toggles drive mode: OFF/VEL or OFF/AUTO_POS (if enabled)
-    // Not in MODE_OFF - there the drive stays off until the mode is changed.
-    if(packet.button4 && !lastPrimaryCtrlPacket_.button4 && mode_ != MODE_OFF) {
-      if(driveMode_ == DRIVE_OFF || driveMode_ == DRIVE_POS) {
-        switchDrive(params_.autoPosControl == true ? DRIVE_AUTO_POS : DRIVE_VEL);
-      } else {
-        switchDrive(DRIVE_OFF);
-      }
-    }
-  
-    if(driveMode_ != DRIVE_OFF) {
-      float vel = packet.getAxis(1);
-
-      // In DRIVE_VEL, if no drive input for a while, switch to AUTO_POS if enabled
-      // No drive input = stick within drive_speed_deadband (exact zero rarely happens with a real stick)
-      if(fabs(vel) <= params_.driveSpeedDeadband && params_.autoPosControl == true) { 
-        // Switch 500 ms after the last input, but only once the droid has (nearly) stopped: the goal is the
-        // position at the switch, so switching while still rolling makes it overshoot and pull back (about
-        // 220 mm from 0.86 m/s in the simulation). On a slope DRIVE_VEL never gets slow, hence the max wait.
-        unsigned long msNoInput = WRAPPEDDIFF(millis(), msSinceDriveInput_, ULONG_MAX);
-        bool slow = params_.autoPosMaxSpeed <= 0 || fabs(driveEncoder_.presentSpeed()) <= params_.autoPosMaxSpeed ||
-                    msNoInput > 500 + (unsigned long)(params_.autoPosMaxWait * 1000);
-        if(msNoInput > 500 && slow && driveMode_ == DRIVE_VEL) {
-          switchDrive(DRIVE_AUTO_POS);
-        }
-      } else { // We have drive input - switch to velocity control mode
-        if(driveMode_ == DRIVE_AUTO_POS) {
-          switchDrive(DRIVE_VEL);
-        }
-        msSinceDriveInput_ = millis();
-      }
-
-      if(driveMode_ == DRIVE_VEL) {
-        if(fabs(vel) <= params_.driveSpeedDeadband) {
-          vel = 0;
-        } else {
-          vel *= params_.driveSpeedMax;
-        }
-
-        velGoal_ = vel; // ramped and applied in stepDriveMotor()
-      } else if(driveMode_ == DRIVE_POS) {
-        float posDelta = packet.getAxis(1) * 1000;
-        posController_.setGoal(posControllerZero_ + posDelta);
-      }
-    } else {
-      setLED(LED_DRIVE, OFF);
-    }
-
-    float bodyRollInput = -packet.getAxis(0) * params_.rollAngleMax;
-    // In roll_direct mode the servo is commanded from stepRollMotor() using this goal.
-    rollController_.setRollGoal(bodyRollInput);
-
-    if(packet.button3) {
-      remoteR_ = packet.getAxis(2, ControlPacket::UNIT_DEGREES_CENTERED);
-      remoteP_ = packet.getAxis(3, ControlPacket::UNIT_DEGREES_CENTERED);
-      remoteH_ = packet.getAxis(4, ControlPacket::UNIT_DEGREES_CENTERED);
-      annealR_ = fabs(remoteR_ / (params_.faDomeAnnealTime / bb::Runloop::runloop.cycleTimeSeconds()));
-      annealP_ = fabs(remoteP_ / (params_.faDomeAnnealTime / bb::Runloop::runloop.cycleTimeSeconds()));
-      annealH_ = fabs(remoteH_ / (params_.faDomeAnnealTime / bb::Runloop::runloop.cycleTimeSeconds()));
-    }
-
-    lastPrimaryCtrlPacket_ = packet;
-  }
-
-  return RES_OK;
 }
 
 Result BB8::handleConsoleCommand(const std::vector<String> &words, ConsoleStream *stream) {
@@ -950,24 +901,12 @@ Result BB8::handleConsoleCommand(const std::vector<String> &words, ConsoleStream
   return bb::Subsystem::handleConsoleCommand(words, stream);
 }
 
-Result BB8::fillAndSendStatePacket() {
-  return RES_OK;
-}
-
 void BB8::printCurrentSystemStatus(ConsoleStream *stream) {
   float r, p, h;
   imu_.getFilteredPRH(p, r, h);
-  String str = "Buttons: ";
-  lastPrimaryCtrlPacket_.button0 ? str += 'X' : str += '_';
-  lastPrimaryCtrlPacket_.button1 ? str += 'X' : str += '_';
-  lastPrimaryCtrlPacket_.button2 ? str += 'X' : str += '_';
-  lastPrimaryCtrlPacket_.button3 ? str += 'X' : str += '_';
-  lastPrimaryCtrlPacket_.button4 ? str += 'X' : str += '_';
-  str += " Axes: ";
-  for (int i = 0; i < 5; i++) {
-    str += lastPrimaryCtrlPacket_.getAxis(i);
-    str += " ";
-  }
+  String str = commOK_ ? "Remote: " : "No remote. Last: ";
+  str += String("turn ") + remTurn_ + " vel " + remVel_ + " head P" + remP_ + " R" + remR_ + " H" + remH_ +
+         (remHeadCtl_ > 0.5f ? " (held) " : " ");
 
   str += String("Gyro: R") + r + " P" + p + " H" + h;
 
@@ -996,4 +935,81 @@ Result BB8::setLED(WhichLED which, WhatColor color) {
 void BB8::setLEDBrightness(uint8_t brightness) {
   statusPixels_.setBrightness(brightness);
   statusPixels_.show();
+}
+// The parameters, in BBRemotes' registry: groups, names, ranges and steps as in the BB-8 simulation (BBDroids
+// Simulator, plugins/bb8/BB8Plugin.cpp), so its parameter list and the droid's are the same. Names have at most
+// 17 characters; where the old firmware name was longer, it's in the help text.
+void BB8::registerParameters() {
+  using bb::rmt::ParameterGroup;
+  using bb::rmt::ParameterRegistry;
+  BB8Params& p = params_;
+
+  ParameterGroup& drive = ParameterRegistry::global().group("drive");
+  drive.add("drive_speed_max", p.driveSpeedMax).range(100, 3000).step(50).help("Max speed for drive controller, mm/s");
+  drive.add("drive_deadband", p.driveSpeedDeadband).range(0, 0.2).step(0.005).help("Deadband for drive speed controller (was drive_speed_deadband)");
+  drive.add("drive_accel_max", p.driveAccelMax).range(0, 6000).step(50).help("Ramp on the remote speed setpoint in mm/s^2 (0 = off)");
+  drive.add("drive_decel_max", p.driveDecelMax).range(0, 8000).step(50).help("Ramp while braking in mm/s^2 (0 = same as drive_accel_max)");
+  drive.add("drive_speed_kp", p.driveSpeedKp).range(0, 0.5).step(0.005).help("Proportional constant for drive speed controller");
+  drive.add("drive_speed_ki", p.driveSpeedKi).range(0, 2).step(0.01).help("Integral constant for drive speed controller");
+  drive.add("drive_speed_kd", p.driveSpeedKd).range(0, 0.1).step(0.001).help("Derivative constant for drive speed controller");
+  drive.add("drive_speed_imax", p.driveSpeedIMax).range(0, 255).step(1).help("Max I share of the drive speed controller in PWM (bounds ki*errI)");
+  drive.add("bal_kp", p.balKp).range(0, 80).step(0.5).help("Proportional constant for drive balance controller");
+  drive.add("bal_ki", p.balKi).range(0, 30).step(0.5).help("Integral constant for drive balance controller");
+  drive.add("bal_kd", p.balKd).range(0, 5).step(0.05).help("Derivative constant for drive balance controller");
+  drive.add("auto_pos_control", p.autoPosControl).help("Automatically switch to position control");
+  drive.add("auto_pos_kp", p.autoPosKp).range(0, 20).step(0.1).help("Proportional constant for auto position PID controller");
+  drive.add("auto_pos_ki", p.autoPosKi).range(0, 5).step(0.05).help("Integrative constant for auto position PID controller");
+  drive.add("auto_pos_kd", p.autoPosKd).range(0, 2).step(0.01).help("Derivative constant for auto position PID controller");
+  drive.add("auto_pos_maxspeed", p.autoPosMaxSpeed).range(0, 500).step(5).help("Auto position: switch only below this measured speed in mm/s (0 = no condition) (was auto_pos_max_speed)");
+  drive.add("auto_pos_max_wait", p.autoPosMaxWait).range(0, 5).step(0.1).help("Auto position: switch at the latest this many seconds after the 500 ms delay");
+  drive.add("pos_kp", p.posKp).range(0, 10).step(0.05).help("Proportional constant for position PID controller");
+  drive.add("pos_ki", p.posKi).range(0, 5).step(0.05).help("Integrative constant for position PID controller");
+  drive.add("pos_kd", p.posKd).range(0, 2).step(0.01).help("Derivative constant for position PID controller");
+
+  ParameterGroup& roll = ParameterRegistry::global().group("roll");
+  roll.add("roll_kp", p.rollKp).range(0, 3).step(0.05).help("Roll controller P gain (deg body tilt per deg roll error)");
+  roll.add("roll_ki", p.rollKi).range(0, 3).step(0.05).help("Roll controller I gain (deg body tilt per deg*s roll error)");
+  roll.add("roll_kd", p.rollKd).range(0, 2).step(0.01).help("Roll controller damping on gyro roll rate (deg body tilt per deg/s)");
+  roll.add("roll_kff", p.rollKff).range(0, 1.5).step(0.05).help("Roll controller feedforward from roll goal (1.0 = like roll_direct)");
+  roll.add("roll_kd_speed", p.rollKdSpeed).range(0, 3000).step(50).help("Roll: above this speed (mm/s), roll_kd is scaled by roll_kd_speed/|speed| (0 = off)");
+  roll.add("roll_imax", p.rollIMax).range(0, 200).step(1).help("Max integral error for roll controller");
+  roll.add("roll_ibleed_tau", p.rollIBleedTau).range(0, 3).step(0.05).help("Roll: time constant for bleeding the I state when returning towards zero (0 = off)");
+  roll.add("roll_return_win", p.rollReturnWindow).range(0, 5).step(0.1).help("Roll: seconds after a stick move towards center during which the I bleed is active (was roll_return_window)");
+  roll.add("roll_shaper", p.rollShaper).range(0, 2).help("Roll goal input shaper: 0 = off, 1 = ZV, 2 = ZVD");
+  roll.add("roll_shaper_t", p.rollShaperT).range(0, 4).step(0.05).help("Roll goal input shaper period in seconds (max 4)");
+  roll.add("roll_angle_max", p.rollAngleMax).range(0, 30).step(0.5).help("Maximum roll angle settable by remote");
+  roll.add("roll_direct", p.rollDirect).help("Direct roll servo control instead of the roll controller");
+  roll.add("roll_inhibit", p.rollInhibit).help("Inhibit roll controller output (but continue updating, for debugging)");
+  roll.add("roll_debug", p.rollDebug).help("Debug output from the roll controller");
+  roll.add("roll_torque_pct", p.rollTorquePercent).range(0, 100).step(1).help("Abort roll motion if this percentage of torque is exceeded (was roll_torque_percent)");
+  roll.add("body_roll_range", p.bodyRollRange).range(0, 40).step(0.5).help("Body roll servo plus-minus range, degrees");
+  roll.add("body_roll_offset", p.bodyRollOffset).range(-20, 20).step(0.5).help("Body roll servo offset, degrees");
+  roll.add("body_roll_vel", p.bodyRollVel).range(0, 1000).step(10).help("Velocity for roll servo (Dynamixel units)");
+  roll.add("body_roll_accel", p.bodyRollAccel).range(0, 200).step(1).help("Acceleration for roll servo (Dynamixel units)");
+  roll.add("body_roll_rev", p.bodyRollServoReverse).help("Reverse the body roll servo (was body_roll_servo_reverse)");
+
+  ParameterGroup& dome = ParameterRegistry::global().group("dome");
+  dome.add("dome_pitch_range", p.domePitchRange).range(0, 90).step(1).help("Dome pitch servo plus-minus range, degrees");
+  dome.add("dome_pitch_offset", p.domePitchOffset).range(-20, 20).step(0.5).help("Dome pitch servo offset, degrees");
+  dome.add("dome_pitch_vel", p.domePitchVel).range(0, 1000).step(10).help("Velocity for dome pitch servo (Dynamixel units)");
+  dome.add("dome_pitch_rev", p.domePitchServoReverse).help("Reverse the dome pitch servo (was dome_pitch_servo_reverse)");
+  dome.add("dome_roll_range", p.domeRollRange).range(0, 45).step(1).help("Dome roll servo plus-minus range, degrees");
+  dome.add("dome_roll_offset", p.domeRollOffset).range(-20, 20).step(0.5).help("Dome roll servo offset, degrees");
+  dome.add("dome_roll_vel", p.domeRollVel).range(0, 1000).step(10).help("Velocity for dome roll servo (Dynamixel units)");
+  dome.add("dome_roll_rev", p.domeRollServoReverse).help("Reverse the dome roll servo (was dome_roll_servo_reverse)");
+  dome.add("dome_hdg_range", p.domeHeadingRange).range(0, 180).step(1).help("Dome heading servo plus-minus range, degrees (was dome_heading_range)");
+  dome.add("dome_hdg_offset", p.domeHeadingOffset).range(-45, 45).step(0.5).help("Dome heading servo offset, degrees (was dome_heading_offset)");
+  dome.add("dome_hdg_vel", p.domeHeadingVel).range(0, 1000).step(10).help("Velocity for dome heading servo (was dome_heading_vel)");
+  dome.add("dome_hdg_rev", p.domeHeadingServoReverse).help("Reverse the dome heading servo (was dome_heading_servo_reverse)");
+  dome.add("dome_remote_rate", p.domeRemoteRate).range(0, 300).step(5).help("Slew limit on the remote dome pitch/roll command in deg/s around the sphere center (0 = off)");
+  dome.add("dome_accel_tau", p.domeAccelTau).range(0, 3).step(0.05).help("Low-pass time constant (s) on commanded acceleration for fa_accel_to_dome");
+  dome.add("dome_comp_remote", p.domeCompRemoteOnly).help("fa_dome_pitch_wt acts only on the remote share of dome pitch (was dome_comp_remote_only)");
+
+  ParameterGroup& fa = ParameterRegistry::global().group("fa");
+  fa.add("fa_speed_to_dome", p.faSpeedSPToDome).range(-0.05, 0.05).step(0.001).help("Dome pitch (servo deg) per mm/s of speed setpoint (was fa_speed_sp_to_dome)");
+  fa.add("fa_roll_to_dome", p.faRollSPToDome).range(-2, 2).step(0.05).help("Dome roll per deg of roll setpoint (was fa_roll_sp_to_dome)");
+  fa.add("fa_dome_pitch_wt", p.faDomePitchToWeight).range(-2, 2).step(0.01).help("Balance setpoint shift (deg pendulum) per deg of measured dome pitch around sphere center (0 = off) (was fa_dome_pitch_to_weight)");
+  fa.add("fa_dome_roll_wt", p.faDomeRollToWeight).range(-2, 2).step(0.01).help("Counterweight tilt per degree of measured dome roll, both around sphere center (0 = off) (was fa_dome_roll_to_weight)");
+  fa.add("fa_accel_to_dome", p.faAccelToDome).range(-40, 40).step(0.5).help("Dome pitch (deg around sphere center) per m/s^2 commanded acceleration (0 = off)");
+  fa.add("fa_dome_sp_accel", p.faDomeSPAccel).range(-0.1, 0.1).step(0.001).help("Dome pitch (servo deg) per mm/s of speed error, setpoint minus measured (0 = off)");
 }

@@ -1,4 +1,5 @@
 #include <LibBB.h>
+#include <LibBBRemotes.h>
 #include "BB8Droid.h"
 #include "BB8Config.h"
 #include "BB8WifiSecrets.h"
@@ -32,35 +33,28 @@ void SERCOM3_Handler() {
 }
 
 void initializeSubsystems() {
-  ConfigStorage::storage.initialize();
   Runloop::runloop.initialize();
   Console::console.initialize();
   //WifiServer::server.initialize(WIFI_SSID, WIFI_WPA_KEY, WIFI_AP_MODE, DEFAULT_UDP_PORT, DEFAULT_TCP_PORT);
   //WifiServer::server.setOTANameAndPassword("BB8-$MAC", "password");
 
-  XBee::xbee.initialize(DEFAULT_CHAN, DEFAULT_PAN, 230400, serialTXSerial);
-  XBee::xbee.setDebugFlags((XBee::DebugFlags)(XBee::DEBUG_PROTOCOL|XBee::DEBUG_XBEE_COMM));
-  XBee::xbee.setName(DROID_NAME);
-
   Servos::servos.initialize();
   Servos::servos.setRequiredIds({DOME_HEADING_SERVO, DOME_ROLL_SERVO, DOME_PITCH_SERVO, BODY_ROLL_SERVO});
   Servos::servos.setTorqueOffOnStop(true);
 
-  BB8::bb8.initialize();
+  BB8::bb8.initialize(serialTXSerial);   // the XBee: Monaco over XBee (BBRemotes)
 }
 
 void startSubsystems() {
   Console::console.start();
   //WifiServer::server.start();
-  XBee::xbee.addPacketReceiver(&BB8::bb8);
-  XBee::xbee.start();
-  XBee::xbee.setAPIMode(true);
   bb::Servos::servos.start();
   BB8::bb8.start();
   // if (!WifiServer::server.isStarted()) WifiServer::server.start();
 }
 
 void setup() {
+  bb::crash::begin();   // first: takes over what a crash left (printed below)
   Serial.begin(2000000);
   //  while(!Serial);
   Serial.println();
@@ -75,6 +69,7 @@ void setup() {
   Console::console.printfBroadcast("Firmware Version 0.0\n");
   Console::console.printfBroadcast("(c) 2022 Felix Beyer, Björn Giesler\n");
   Console::console.printfBroadcast("===================================\n");
+  bb::crash::report();   // memory, last reset cause, last crash
 
   Runloop::runloop.start();  // never returns
 }

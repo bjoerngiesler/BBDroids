@@ -253,9 +253,15 @@ To use the console, connect the droid by USB and open PlatformIO's Serial Monito
 | `drive off\|vel\|pos` | Switch the drive mode |
 | `play_sound [<folder>] <num>` | Play a sound |
 | `set_aerials A1 [A2 A3]` | Move the aerials, 0 to 180° |
+
+These are typed without `d-o`:
+
+| Command | Effect |
+|---------|--------|
 | `params` | List all parameters with their values |
-| `param <group> <name> <value>` | Set a parameter, e.g. `d-o param Balance kp 22` |
-| `save_params` | Save all parameters to flash |
+| `param <group> <name> <value>` | Set a parameter, e.g. `param Balance kp 22` |
+| `store` | Save all parameters to flash |
+| `crash` | Memory, the last reset's cause, and where the last crash happened (also printed at boot) |
 
 ## Status LEDs
 

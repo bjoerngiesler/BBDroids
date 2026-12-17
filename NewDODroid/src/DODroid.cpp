@@ -1,5 +1,4 @@
 #include "DODroid.h"
-#include "DOCrash.h"
 #include "DOConfig.h"
 #include "DOBattStatus.h"
 #include "DOSound.h"
@@ -91,10 +90,7 @@ DODroid::DODroid():
 "\tdrive {off|pos|vel}\tSwitch drive system to off, position control, or velocity control\n"\
 "\tplay_sound [<folder>] <num>\tPlay sound\n"\
 "\tset_aerials A1 [A2 A3]\tMove aerials. A1, A2, A3: Angle between 0 and 180\n"\
-"\tparams\t\tList parameters (groups and values)\n"\
-"\tparam <group> <name> <value>\tSet a parameter\n"\
-"\tsave_params\tSave all parameters to flash\n"\
-"\tcrash\t\tWhere the last HardFault happened (also printed at boot), and memory\n";
+"Parameters and the crash report are top-level commands: params, param, store, crash\n";
   started_ = false;
 
   operationStatus_ = RES_SUBSYS_NOT_STARTED;
@@ -114,7 +110,7 @@ Result DODroid::initialize(Uart* remoteUart) {
   rightMotor_.setCustomAnalogWrite(&customAnalogWrite);
 
   // Parameters: served to Monaco Deck and the remotes by BBRemotes, saved on their "save" (or the console's
-  // save_params) to flash. Loaded before the controllers are set up from them (start(), setControlParameters()).
+  // store) to flash. Loaded before the controllers are set up from them (start(), setControlParameters()).
   // Both live in LibBB's FlashStore (one 2 KB RAM image, BB_STORAGE_SIZE in platformio.ini): the parameter
   // groups under the registry's keys, BBRemotes' stored state (pairing, mixes, channel) as REMOTE_STATE_KEY.
   bb::FlashStore::store.begin();
@@ -711,31 +707,7 @@ void DODroid::printExtendedStatus(ConsoleStream *stream) {
 Result DODroid::handleConsoleCommand(const std::vector<String>& words, ConsoleStream *stream) {
   if(words.size() == 0) return RES_CMD_UNKNOWN_COMMAND;
 
-  if(words[0] == "params") {
-    if(words.size() != 1) return RES_CMD_INVALID_ARGUMENT_COUNT;
-    stream->printf("%s", bb::rmt::ParameterRegistry::global().toString().c_str());
-    return RES_OK;
-  }
-
-  else if(words[0] == "param") {
-    if(words.size() != 4) return RES_CMD_INVALID_ARGUMENT_COUNT;
-    bb::rmt::Parameter* p = bb::rmt::ParameterRegistry::global().find(words[1].c_str(), words[2].c_str());
-    if(p == nullptr) return RES_PARAM_NO_SUCH_PARAMETER;
-    if(!p->setFromString(words[3].c_str())) return RES_CMD_INVALID_ARGUMENT;
-    return RES_OK;
-  }
-
-  else if(words[0] == "save_params") {
-    if(words.size() != 1) return RES_CMD_INVALID_ARGUMENT_COUNT;
-    return bb::rmt::ParameterRegistry::global().save() ? RES_OK : RES_CMD_FAILURE;
-  }
-
-  else if(words[0] == "crash") {
-    docrash::report();
-    return RES_OK;
-  }
-
-  else if(words[0] == "selftest") {
+  if(words[0] == "selftest") {
     if(words.size() != 1) return RES_CMD_INVALID_ARGUMENT_COUNT;
     Runloop::runloop.excuseOverrun();
     return selfTest(stream);

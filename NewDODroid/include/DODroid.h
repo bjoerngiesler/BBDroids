@@ -58,7 +58,7 @@ public:
   virtual Result sendTelemetry();
 
   void setControlParameters();
-  // Parameters in BBRemotes' ParameterRegistry (Monaco Deck, the remotes, the console's params / param commands)
+  // Parameters in BBRemotes' ParameterRegistry (Monaco Deck, the remotes, the console's params / param / store commands)
   void registerParameters();
   //! Controllers and servos from params_, after a change
   void applyParameters();

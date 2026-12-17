@@ -2,14 +2,16 @@
 #define BB8_H
 
 #include <LibBB.h>
+#include <LibBBRemotes.h>
 #include <Adafruit_NeoPixel.h>
 
 #include "BB8Config.h"
 #include "BB8Controllers.h"
 
 using namespace bb;
+using namespace bb::rmt;
 
-class BB8: public Subsystem, public PacketReceiver {
+class BB8: public Subsystem {
 public:
   static BB8 bb8;
   static BB8Params params_;
@@ -25,7 +27,7 @@ public:
   } Mode;
 
   BB8();
-  virtual Result initialize();
+  virtual Result initialize(Uart* remoteUart);
 	virtual Result start(ConsoleStream *stream = NULL);
   virtual Result stop(ConsoleStream *stream = NULL);
 	virtual Result step();
@@ -49,12 +51,7 @@ public:
 
   void switchDrive(DriveMode mode);
 
-  virtual Result incomingControlPacket(const HWAddress& srcAddr, PacketSource source, uint8_t rssi, uint8_t seqnum, const ControlPacket& packet);
-
   virtual Result handleConsoleCommand(const std::vector<String>& words, ConsoleStream *stream);
-  virtual Result fillAndSendStatePacket();
-
-  virtual Result setParameterValue(const String& name, const String& stringVal);
 
   void printCurrentSystemStatus(ConsoleStream *stream = NULL);
 
@@ -79,6 +76,12 @@ public:
 
 
 protected:
+  void registerParameters();
+  void applyParameters();
+  void stepRemoteInput();
+  void driveButtonCB(float val, bool primary);
+  void commTimeoutCB(Protocol* proto, float seconds);
+  void dataFinishedCB(const NodeAddr& addr, uint8_t seqnum);
   void setControlParameters();
   void setServoParameters();
   float domeRollAngle();
@@ -88,18 +91,17 @@ protected:
   float maxRollLoad_;
   bool pwmControl_;
 
-  ConfigStorage::HANDLE paramsHandle_;
-  int packetTimeout_;
-
-  int numLeftCtrlPackets_, numRightCtrlPackets_;
-  uint8_t lastLeftSeqnum_, lastRightSeqnum_;
-  unsigned long msLastLeftCtrlPacket_, msLastRightCtrlPacket_, msLastPrimaryCtrlPacket_;
-  bb::ControlPacket lastPrimaryCtrlPacket_, lastSecondaryCtrlPacket_;
+  // Monaco over XBee (BBRemotes): the receiver writes the remote's inputs into the rem* values (-1..1; buttons
+  // 0..1) and calls the callbacks, from protocol_.step()
+  MXBProtocol protocol_;
+  Receiver* receiver_;
+  float remTurn_, remVel_, remP_, remR_, remH_, remHeadCtl_;
+  bool commOK_;                   // a remote sent within the comm timeout
+  bool driveBtnPressed_[2];       // primary / secondary drive button, for edge detection
   unsigned long msSinceDriveInput_;
 
   DriveMode driveMode_;
 
-  size_t packetsReceived_, packetsMissed_;
   bool runningStatus_;
 
   typedef enum {
