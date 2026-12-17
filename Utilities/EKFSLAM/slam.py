@@ -71,6 +71,8 @@ class Demo:
         self.ekf_path, self.odom_path, self.true_path = [], [], []
         self.odom0 = None                  # first odometry pose: the droid's odometry is drawn from start_pose
         self.sigma_t, self.sigma_v = [], []
+        self.trace_t, self.trace_all, self.trace_robot, self.trace_map = [], [], [], []
+        self.new_lm_t = []                 # times a landmark entered the state (the trace jumps up)
         self.t0 = None
         self.n_obs = self.n_new = self.n_rej = 0
         self.last_seen = {}
@@ -93,6 +95,7 @@ class Demo:
                 S = self.ekf.Sigma[:2, :2]
                 self.sigma_t.append(t - self.t0)
                 self.sigma_v.append(math.sqrt(max(np.trace(S), 0)))
+                self._record_trace(t)
             elif kind == 'obs':
                 for mid, r, b in self._measurements(t, data):
                     res = self.ekf.observe(mid, r, b)
@@ -100,10 +103,21 @@ class Demo:
                     self.n_new += res == 'new'
                     self.n_rej += res == 'rejected'
                     self.last_seen[mid] = t
+                    if res == 'new':
+                        self.new_lm_t.append(t - self.t0)
+                self._record_trace(t)
                 self.now = t
             elif kind == 'truth':
                 self.true_path.append(data['pose'][:2])
             self.now = t
+
+    def _record_trace(self, t):
+        d = np.diag(self.ekf.Sigma)
+        nr = self.ekf.nr
+        self.trace_t.append(t - self.t0)
+        self.trace_all.append(d.sum())
+        self.trace_robot.append(d[:nr].sum())
+        self.trace_map.append(d[nr:].sum())
 
     def _measurements(self, t, data):
         if data.get('stamp'):
@@ -120,12 +134,16 @@ class Demo:
     # --- display -------------------------------------------------------------------------------------------------
     def _setup_plot(self):
         has_cam = isinstance(self.source, LiveSource) and self.source.cam is not None
-        self.fig = plt.figure(figsize=(15, 8.5))
-        gs = self.fig.add_gridspec(2, 2, width_ratios=[1.6, 1])
+        self.fig = plt.figure(figsize=(16, 9.5))
+        gs = self.fig.add_gridspec(3, 3, width_ratios=[3.2, 1, 1], height_ratios=[1.2, 1, 1])
         self.ax = self.fig.add_subplot(gs[:, 0])
-        self.ax_cam = self.fig.add_subplot(gs[0, 1]) if has_cam else None
-        self.ax_corr = self.fig.add_subplot(gs[0, 1]) if not has_cam else None
-        self.ax_sig = self.fig.add_subplot(gs[1, 1])
+        self.ax_cam = self.fig.add_subplot(gs[0, 1:]) if has_cam else None
+        self.ax_corr = self.fig.add_subplot(gs[0, 1:]) if not has_cam else None
+        self.ax_cov = self.fig.add_subplot(gs[1, 1])
+        self.ax_sig = self.fig.add_subplot(gs[1, 2])
+        self.ax_tr = self.fig.add_subplot(gs[2, 1:])
+        for ax in (self.ax, self.ax_cam or self.ax_corr, self.ax_cov, self.ax_sig):
+            ax.set_title('x\nx' if ax is self.ax else 'x')   # reserve room for the titles drawn later
         self.cam_img = None
         self.fig.canvas.mpl_connect('key_press_event', self._key)
         self.fig.canvas.mpl_connect('close_event', lambda e: setattr(self, 'quit', True))
@@ -202,14 +220,64 @@ class Demo:
                     self.cam_img.set_data(rgb)
             self.ax_cam.set_title(self.source.status(), fontsize=8)
 
+        self._draw_cov()
+
         a = self.ax_sig
         a.clear()
         a.plot(self.sigma_t, self.sigma_v, color='tab:blue')
-        a.set_xlabel('t (s)')
-        a.set_ylabel('position sigma (m)')
-        a.set_title('robot position uncertainty: grows while driving, drops when a known landmark is seen')
-        a.title.set_fontsize(9)
+        a.set_ylabel('position sigma (m)', fontsize=8)
+        a.set_title('robot position uncertainty over t (s)', fontsize=9)
+        a.tick_params(labelsize=7)
         a.grid(True, alpha=0.3)
+
+        a = self.ax_tr
+        a.clear()
+        if self.trace_t:
+            a.semilogy(self.trace_t, np.maximum(self.trace_all, 1e-9), color='black', lw=1.5, label='trace(Σ)')
+            a.semilogy(self.trace_t, np.maximum(self.trace_robot, 1e-9), color='tab:blue', lw=1,
+                       label='robot part' + (' (x, y, θ, p)' if self.ekf.nr == 4 else ' (x, y, θ)'))
+            if any(self.trace_map):
+                tm = np.array(self.trace_map, dtype=float)
+                tm[tm <= 0] = np.nan
+                a.semilogy(self.trace_t, tm, color='tab:orange', lw=1, label='landmark part')
+            for tn in self.new_lm_t:
+                a.axvline(tn, color='tab:orange', lw=0.6, ls=':', alpha=0.7)
+            pos = [v for v in self.trace_all[len(self.trace_all) // 50:] if v > 0]
+            if pos:                        # the first moments (Σ starts at 0) would stretch the log axis
+                a.set_ylim(bottom=0.5 * min(pos))
+            a.legend(loc="upper left", fontsize=7, ncol=3)
+            a.text(0.99, 0.95, f'trace(Σ) = {self.trace_all[-1]:.4g}', transform=a.transAxes, ha='right', va='top',
+                   fontsize=11, weight='bold')
+            a.text(0.99, 0.03, 'm² for positions, rad² for θ;  dotted: new landmark', transform=a.transAxes,
+                   ha='right', va='bottom', fontsize=7, color='dimgrey')
+        a.set_xlabel('t (s)', fontsize=8)
+        a.tick_params(labelsize=7)
+        a.grid(True, which='both', alpha=0.25)
+
+    COV_LOG_RANGE = (-6, 0)                # colour scale of the Σ panel: log10 |Σij| from 1e-6 to 1
+
+    def _draw_cov(self):
+        a = self.ax_cov
+        a.clear()
+        S = self.ekf.Sigma
+        nr, n = self.ekf.nr, len(S)
+        lo, hi = self.COV_LOG_RANGE
+        a.imshow(np.log10(np.abs(S) + 10.0 ** (lo - 1)), vmin=lo, vmax=hi, cmap='magma', interpolation='nearest')
+        for k in range(nr, n, 2):          # block borders: robot | landmark | landmark ...
+            a.axhline(k - 0.5, color='white', lw=0.8 if k == nr else 0.3)
+            a.axvline(k - 0.5, color='white', lw=0.8 if k == nr else 0.3)
+        names = ['x', 'y', 'θ', 'p'][:nr]
+        by_index = sorted(self.ekf.ids, key=self.ekf.ids.get)
+        ticks = list(range(nr)) + [nr + 2 * i + 0.5 for i in range(len(by_index))]
+        labels = names + [str(m) for m in by_index]
+        if len(ticks) > 24:                # many landmarks: label the robot part only
+            ticks, labels = ticks[:nr], names
+        a.set_xticks(ticks)
+        a.set_yticks(ticks)
+        a.set_xticklabels(labels, fontsize=6)
+        a.set_yticklabels(labels, fontsize=6)
+        a.tick_params(length=0)
+        a.set_title(f'Σ  ({n}×{n}), log10 |Σij| from {lo} to {hi}', fontsize=9)
 
     def _heading_info(self):
         s = ''

@@ -10,10 +10,16 @@ the robot's path and the map with its uncertainty, live.
 What the plots show:
 - **Map (left):** the EKF path (blue) against dead reckoning (grey, dashed); landmarks with their 2-sigma
   ellipses, red while seen. In the simulation the truth is drawn in green.
-- **Correlation (top right, simulation):** the state's correlation matrix. Through the robot, every landmark
-  becomes correlated with every other one, which is why EKF-SLAM is O(n^2).
-- **Position sigma (bottom right):** grows while driving, drops when a known landmark is seen again (loop
+- **Correlation (top right, simulation and replay; live shows the camera):** the state's correlation matrix.
+  Through the robot, every landmark becomes correlated with every other one, which is why EKF-SLAM is O(n^2).
+- **Σ (middle right):** the covariance matrix itself, log10 |Σij| from 1e-6 to 1. The white lines separate the
+  robot block (x, y, θ, and p if the heading estimates the sensor error) from the 2×2 blocks of the
+  landmarks, labelled with their marker IDs. p is in rad/s or a ratio, so its row is usually dark.
+- **Position sigma (middle right):** grows while driving, drops when a known landmark is seen again (loop
   closure).
+- **trace(Σ) (bottom right):** the total uncertainty, split into the robot part and the landmark part. It
+  jumps up when a landmark enters the state (dotted lines) and comes down as landmarks are seen again. It mixes
+  m² and rad², so read it as a trend, not a physical size.
 
 The landmarks have IDs, so the data association is known. That's the textbook case "EKF-SLAM with known
 correspondences"; say so in the lecture.
