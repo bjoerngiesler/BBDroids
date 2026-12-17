@@ -31,7 +31,7 @@ struct DOParams {
     float wheelKi           = 0.8;
     float wheelKd           = 0.0;
 
-    float balKp             = 20;
+    float balKp             = 32;    // tuned 2026-12-14: lean while driving 12.5° at 20, 8.4° at 36; above ~30 it rocks a little more
     float balKi             = 0;
     float balKd             = 0;
 

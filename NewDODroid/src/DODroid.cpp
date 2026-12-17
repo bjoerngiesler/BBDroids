@@ -9,7 +9,8 @@
 #include "../resources/systemsounds.h"
 
 #include "DOHeadInterface.h"
-#include "DOStorage.h"
+
+static const char* REMOTE_STATE_KEY = "bbr.state";   // BBRemotes' stored state in bb::FlashStore
 
 #include <MCS/BBRMPacket.h>
 
@@ -114,9 +115,13 @@ Result DODroid::initialize(Uart* remoteUart) {
 
   // Parameters: served to Monaco Deck and the remotes by BBRemotes, saved on their "save" (or the console's
   // save_params) to flash. Loaded before the controllers are set up from them (start(), setControlParameters()).
-  dostorage::begin();
+  // Both live in LibBB's FlashStore (one 2 KB RAM image, BB_STORAGE_SIZE in platformio.ini): the parameter
+  // groups under the registry's keys, BBRemotes' stored state (pairing, mixes, channel) as REMOTE_STATE_KEY.
+  bb::FlashStore::store.begin();
   bb::rmt::ParameterRegistry& registry = bb::rmt::ParameterRegistry::global();
-  registry.setStorageFunctions(dostorage::readParams, dostorage::writeParams);
+  registry.setStorageFunctions(
+    [](const std::string& key, void* data, size_t maxSize) { return bb::FlashStore::store.read(key.c_str(), data, maxSize); },
+    [](const std::string& key, const void* data, size_t size) { return bb::FlashStore::store.write(key.c_str(), data, size); });
   registry.load();
   registry.setChangeCallback([this](bb::rmt::ParameterGroup&, bb::rmt::Parameter&, bb::rmt::Parameter::Source) {
     applyParameters();
@@ -189,7 +194,10 @@ Result DODroid::initialize(Uart* remoteUart) {
   // Pairing, mixes (also those changed from a remote) and the channel survive restarts; BBRemotes saves them
   // by itself whenever they change. Uploading new firmware erases the MKR's flash, so pair the remotes again
   // once after that.
-  protocol_.setStorageFunctions(dostorage::readRemoteState, dostorage::writeRemoteState);
+  // a state of another size (a BBRemotes update changed it) isn't loaded: the droid starts unpaired
+  protocol_.setStorageFunctions(
+    [](void* data, size_t size) { return bb::FlashStore::store.read(REMOTE_STATE_KEY, data, size) == int(size); },
+    [](const void* data, size_t size) { return bb::FlashStore::store.write(REMOTE_STATE_KEY, data, size); });
   protocol_.restore();
 
   return Subsystem::initialize();
@@ -290,7 +298,7 @@ void DODroid::setControlParameters() {
 
 Result DODroid::step() {
   protocol_.step();
-  dostorage::step();
+  bb::FlashStore::store.step();   // writes changes to flash shortly after the last one
 
   unsigned long seqnum = Runloop::runloop.getSequenceNumber();
   static unsigned long lastSDCardCheck = millis();
