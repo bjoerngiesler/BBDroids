@@ -13,6 +13,8 @@ static const char* REMOTE_STATE_KEY = "bbr.state";   // BBRemotes' stored state 
 
 #include <MCS/BBRMPacket.h>
 
+#define SD_CARD_CHECK 0    // periodic SD card check in step(), see there
+
 DODroid DODroid::droid;
 DOParams DODroid::params_;
 static head::Parameters headParameters_;
@@ -297,7 +299,9 @@ Result DODroid::step() {
   bb::FlashStore::store.step();   // writes changes to flash shortly after the last one
 
   unsigned long seqnum = Runloop::runloop.getSequenceNumber();
+#if SD_CARD_CHECK
   static unsigned long lastSDCardCheck = millis();
+#endif
 
   // We're broken; still send out the state packet.
   if(!imu_.available() || !DOBattStatus::batt.available()) {
@@ -326,12 +330,15 @@ Result DODroid::step() {
 
   // Check if SD card was changed: every second while there is one (to notice its removal), every 10 s without
   // (each check blocks for up to ~200 ms if the DFPlayer doesn't answer).
+  // Off for now because of that blocking: a card is only looked for at startup. TODO: check without blocking.
+#if SD_CARD_CHECK
   unsigned long sdCheckInterval = DOSound::sound.sdCardInserted() ? 1000 : 10000;
   if(WRAPPEDDIFF(millis(), lastSDCardCheck, ULONG_MAX) > sdCheckInterval && driveMode_ == DRIVE_OFF) {
     Runloop::runloop.excuseOverrun();
     DOSound::sound.checkSDCard();
     lastSDCardCheck = millis();
   }
+#endif
 
   // Encoder and IMU updates are needed for everything, so we do them here.
   leftEncoder_.update();  
