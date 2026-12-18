@@ -195,6 +195,7 @@ All parameters can be changed live from the remotes, Monaco Deck or the serial c
 | `max_speed` | 1000 | Maximum wheel speed, mm/s |
 | `speed_axis_gain` | 1.0 | Stick vertical to speed, as a fraction of `max_speed` |
 | `rot_axis_gain` | 0.4 | Stick horizontal to turn rate, as a fraction of `max_speed` |
+| `heading_kp`, `heading_kd` | 5, 2 | Heading control while driving: correction per heading error (1/s) and per turn rate error. Both 0: off |
 
 ### Balance
 
@@ -286,7 +287,7 @@ Besides the standard telemetry (battery, status, drive mode, IMU, speed), the dr
 | `body` | `pitch`, `pitch_rate`, `neck_rel`, `neck_servo` |
 | `drive` | `wheelL_ang`, `wheelR_ang`, `wheelL_vel`, `wheelR_vel`, `pwmL`, `pwmR`, `vel_setpoint`, `vel_ramped` |
 | `head` | `pitch`, `heading`, `roll` and their `_goal` values |
-| `ctrl` | `mode` (0 off, 1 velocity, 2 position, 3 auto position), `balance_out` |
+| `ctrl` | `mode` (0 off, 1 velocity, 2 position, 3 auto position), `balance_out`, `rot_setpoint` (commanded turn rate), `heading_err`, `gyro_bias` (learned from the standing wheels) |
 
 Conventions follow ROS REP-103: x forward, y left, angles counter-clockwise, radians and meters. See [src/DODroidTelemetry.cpp](src/DODroidTelemetry.cpp).
 

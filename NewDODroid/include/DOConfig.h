@@ -52,6 +52,9 @@ struct DOParams {
     float speedAxisGain     = 1.0;
     float rotAxisGain       = 0.4;
 
+    float headingKp         = 5;     // heading control while driving (DOHeadingControl.h), both 0: off
+    float headingKd         = 2;
+
     float leanHeadToBody    = 0.0;
 
     // Free animation parameters. 

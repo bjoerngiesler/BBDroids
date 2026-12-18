@@ -289,6 +289,8 @@ void DODroid::setControlParameters() {
   balanceController_.reset();
   velOutput_.setAcceleration(params_.accel);
   velOutput_.setMaxSpeed(params_.maxSpeed);
+  heading_.setParameters(params_.headingKp, params_.headingKd, WHEEL_DISTANCE);
+  velOutput_.setHeadingControl(&heading_);
 
   autoPosController_.setControlParameters(params_.autoPosKp, params_.autoPosKi, params_.autoPosKd);
   posController_.setControlParameters(params_.posKp, params_.posKi, params_.posKd);
@@ -345,6 +347,7 @@ Result DODroid::step() {
   rightEncoder_.update();  
   imu_.update();
   updateOdometry();
+  updateHeading();
   syncHeadCam();
 
   // We only run head and drive control at 50Hz
@@ -460,6 +463,17 @@ bb::Result DODroid::stepHead() {
   }
   
   return RES_OK;
+}
+
+void DODroid::updateHeading() {
+  unsigned long now = micros();
+  float dt = headingLastUS_ == 0 ? 0.0f : (now - headingLastUS_) / 1e6f;
+  headingLastUS_ = now;
+  if(!imu_.available() || dt <= 0 || dt > 0.5f) return;
+  float p, r, h, dp, dr, dh;
+  imu_.getFilteredPRH(p, r, h);
+  imu_.getGyroMeasurement(dp, dr, dh);
+  heading_.update(dh, p, r, leftEncoder_.presentPosition(true), rightEncoder_.presentPosition(true), dt);
 }
 
 bb::Result DODroid::stepDrive() {
@@ -626,6 +640,8 @@ void DODroid::switchDrive(DriveMode mode) {
   posController_.setPresentAsGoal();
   posControllerZero_ = posController_.present();
 
+  if(driveMode_ == DRIVE_OFF) velOutput_.reset();
+
   driveMode_ = mode;
   switch(driveMode_) {
     case DRIVE_OFF: 
@@ -786,6 +802,8 @@ void DODroid::registerParameters() {
   drive.add("max_speed", params_.maxSpeed).min(0).help("Maximum speed, mm/s (only honored in speed control mode)");
   drive.add("speed_axis_gain", params_.speedAxisGain).help("Gain for controller speed axis");
   drive.add("rot_axis_gain", params_.rotAxisGain).help("Gain for controller rot axis");
+  drive.add("heading_kp", params_.headingKp).min(0).help("Heading control: turn rate per heading error, 1/s");
+  drive.add("heading_kd", params_.headingKd).min(0).help("Heading control: gain on the turn rate error");
 
   ParameterGroup& balance = ParameterRegistry::global().group("Balance");
   balance.add("kp", params_.balKp).help("Proportional constant for balance PID controller");

@@ -67,6 +67,7 @@ public:
   // apps/models/DO/model.urdf) and the Simulator's, so the Transmitter animates the model from them.
   void registerTelemetryChannels();
   void updateOdometry();
+  void updateHeading();
   void syncHeadCam();
 
   enum DriveMode {
@@ -147,6 +148,8 @@ protected:
 
   bb::IMUControlInput balanceInput_;
   DOVelControlOutput velOutput_;
+  DOHeadingControl heading_;
+  unsigned long headingLastUS_ = 0;
   bb::PIDController balanceController_;
   DOPosControlInput posInput_;
   DOPosControlOutput posOutput_;

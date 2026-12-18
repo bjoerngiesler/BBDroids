@@ -125,5 +125,8 @@ void DODroid::registerTelemetryChannels() {
       float err, errI, errD, control;
       balanceController_.getControlState(err, errI, errD, control);
       return control;
-    });
+    })
+    .add("rot_setpoint", TELEM_UNIT_RAD_S, 0.001f, [this] { return heading_.rateCommand(velOutput_.currentRotation()) * D2R; })
+    .add("heading_err", TELEM_UNIT_RAD, 0.001f, [this] { return heading_.error() * D2R; })
+    .add("gyro_bias", TELEM_UNIT_RAD_S, 0.0001f, [this] { return heading_.bias() * D2R; });
 }
