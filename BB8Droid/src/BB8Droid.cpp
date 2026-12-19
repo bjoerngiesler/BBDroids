@@ -57,6 +57,7 @@ BB8::BB8():
           "        play_sound <folder> <num>       Play sound\r\n"
           "        calibrate                       Calibrate gyro\r\n"
           "        drive pwm|speed|position <val>  Set drive motor setpoint\r\n"
+          "        estop [reset]                   Show whether the E-stop is latched, or clear it\r\n"
           "        mode off|roll|speed|speed_roll|pos|kiosk|calib  Set drive mode\r\n"
           "        set_pixel <num> <r> <g> <b>     Set Neopixel <num> (1-3) to rgb color";
   started_ = false;
@@ -139,6 +140,12 @@ Result BB8::initialize(Uart* remoteUart) {
   receiver_->setMix(headCtlInput, AxisMix(13, INTERP_LIN_POSITIVE));
   receiver_->setMix(primDMI, AxisMix(15, INTERP_LIN_POSITIVE));
   receiver_->setMix(secDMI, AxisMix(15+SECONDARY_ADD, INTERP_LIN_POSITIVE));
+
+  // After an E-stop or a lost link the stick must be centred once. The library only does this by itself for the
+  // standard input names ("Speed", "TurnRate").
+  receiver_->setRequiresNeutralToArm(turnInput, true);
+  receiver_->setRequiresNeutralToArm(velInput, true);
+  receiver_->setEstopCallback([this]() { estopCB(); });
 
   protocol_.setCommTimeoutWatchdog(0.5, [this](Protocol* p, float s) { commTimeoutCB(p, s); });
   receiver_->setDataFinishedCallback([this](const NodeAddr& addr, uint8_t seqnum) { dataFinishedCB(addr, seqnum); });
@@ -274,6 +281,11 @@ bb::Result BB8::stepIfNotStarted() {
 
 
 Result BB8::stepDriveMotor() {
+  if(estopLatched()) {
+    driveMotor_.brake(255);   // set(0) would let the ball roll
+    return RES_OK;
+  }
+
   stepRemoteInput();
 
   float dt = Runloop::runloop.cycleTimeSeconds();
@@ -348,6 +360,8 @@ float BB8::domePitchAngle() {
 }
 
 Result BB8::stepRollMotor() {
+  if(estopLatched()) return RES_OK;   // the servo holds its last position
+
   // Counterweight tilt that keeps the combined CoM in place when the dome moves sideways.
   float headTilt = params_.faDomeRollToWeight * domeRollAngle();
 
@@ -365,6 +379,8 @@ Result BB8::stepRollMotor() {
 }
 
 Result BB8::stepDome() {
+  if(estopLatched()) return RES_OK;   // the servos hold their last position
+
   float p, r, h, dr, dp, dh, ax, ay, az;
   imu_.getFilteredPRH(p, r, h);
   imu_.getAccelMeasurement(ax, ay, az);
@@ -663,6 +679,11 @@ void BB8::printExtendedStatus(ConsoleStream *stream) {
 }
 
 void BB8::switchDrive(DriveMode mode) {
+  if(mode != DRIVE_OFF && estopLatched()) {
+    LOG(LOG_ERROR, "E-stop latched, drive stays off\n");
+    return;
+  }
+
   driveController_.reset();
   driveController_.setGoal(0);
 
@@ -776,6 +797,18 @@ void BB8::commTimeoutCB(Protocol* proto, float seconds) {
   setLED(LED_COMM, RED);
 }
 
+// E-stop: freeze. BB-8 stands without balancing (counterweight), but with the balance control running, a sagging dome
+// would make it drive. So the drive goes off; the step functions brake the motor and leave the servos (still
+// powered) where they are while the E-stop is latched. The drive stays off after the reset.
+void BB8::estopCB() {
+  LOG(LOG_ERROR, "E-stop - freezing. \"bb8 estop reset\" clears it\n");
+  switchDrive(DRIVE_OFF);
+}
+
+bool BB8::estopLatched() {
+  return receiver_ != nullptr && receiver_->estopLatched();
+}
+
 // After every control packet: the comm LED blinks while packets come in
 void BB8::dataFinishedCB(const NodeAddr& addr, uint8_t seqnum) {
   (void)addr; (void)seqnum;
@@ -789,6 +822,20 @@ void BB8::dataFinishedCB(const NodeAddr& addr, uint8_t seqnum) {
 
 Result BB8::handleConsoleCommand(const std::vector<String> &words, ConsoleStream *stream) {
   if (words.size() == 0) return RES_CMD_UNKNOWN_COMMAND;
+
+  if(words[0] == "estop") {
+    if(receiver_ == nullptr) return RES_SUBSYS_RESOURCE_NOT_AVAILABLE;
+    if(words.size() > 2) return RES_CMD_INVALID_ARGUMENT_COUNT;
+    if(words.size() == 2) {
+      if(words[1] != "reset") return RES_CMD_INVALID_ARGUMENT;
+      receiver_->resetEstop(); // the sticks must be centred once before they drive again
+    }
+    stream->printf("E-stop %s\n", receiver_->estopLatched() ? "latched" : "not latched");
+    return RES_OK;
+  }
+
+  // these two move the motor and the servos
+  if((words[0] == "selftest" || words[0] == "drive") && estopLatched()) return RES_CMD_FAILURE;
 
   if(words[0] == "selftest") {
     if(words.size() != 1) return RES_CMD_INVALID_ARGUMENT_COUNT;

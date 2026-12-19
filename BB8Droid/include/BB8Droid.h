@@ -81,6 +81,8 @@ protected:
   void stepRemoteInput();
   void driveButtonCB(float val, bool primary);
   void commTimeoutCB(Protocol* proto, float seconds);
+  void estopCB();
+  bool estopLatched();
   void dataFinishedCB(const NodeAddr& addr, uint8_t seqnum);
   void setControlParameters();
   void setServoParameters();
