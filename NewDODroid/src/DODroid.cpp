@@ -91,6 +91,7 @@ DODroid::DODroid():
 "\tselftest\tRun self test\n"\
 "\tdrive {off|pos|vel}\tSwitch drive system to off, position control, or velocity control\n"\
 "\tplay_sound [<folder>] <num>\tPlay sound\n"\
+"\testop [reset]\tShow whether the E-stop is latched, or clear it\n"\
 "\tset_aerials A1 [A2 A3]\tMove aerials. A1, A2, A3: Angle between 0 and 180\n"\
 "Parameters and the crash report are top-level commands: params, param, store, crash\n";
   started_ = false;
@@ -187,6 +188,12 @@ Result DODroid::initialize(Uart* remoteUart) {
   receiver_->setMix(twitch2Input, AxisMix(17+SECONDARY_ADD, INTERP_LIN_POSITIVE));
   receiver_->setMix(twitch3Input, AxisMix(18+SECONDARY_ADD, INTERP_LIN_POSITIVE));
 
+  // After an E-stop or a lost link the stick must be centred once. The library only does this by itself for the
+  // standard input names ("Speed", "TurnRate").
+  receiver_->setRequiresNeutralToArm(turnInput, true);
+  receiver_->setRequiresNeutralToArm(velInput, true);
+  receiver_->setEstopCallback([this]() { estopCB(); });
+
   receiver_->setDataFinishedCallback([this](const NodeAddr& addr, uint8_t seqnum) { dataFinishedCB(addr, seqnum); });
 
   // Pairing, mixes (also those changed from a remote) and the channel survive restarts; BBRemotes saves them
@@ -213,10 +220,12 @@ Result DODroid::start(ConsoleStream* stream) {
   lastRightSeqnum_ = 255;
 
   DOSound::sound.begin();
+  imu_.setBusClock(I2C_CLOCK);
   imu_.begin(IMU_ADDR);
   DOBattStatus::batt.begin();
 
   //operationStatus_ = RES_OK;
+  battWatch_.reset();
   operationStatus_ = selfTest();
   if(bb::Servos::servos.hasServoWithID(SERVO_HEAD_HEADING) || 
      bb::Servos::servos.hasServoWithID(SERVO_HEAD_PITCH) || 
@@ -305,29 +314,29 @@ Result DODroid::step() {
   static unsigned long lastSDCardCheck = millis();
 #endif
 
+  // Look for battery undervoltage, about 4 times a second (also without an IMU)
+  if((seqnum % 25) == 0 && stepPowerProtect() != RES_OK) return operationStatus_;
+
   // We're broken; still send out the state packet.
   if(!imu_.available() || !DOBattStatus::batt.available()) {
     if((seqnum % 4) == 0) {
       sendTelemetry();
     }
+    bool report = (seqnum % 100) == 0;   // about once a second, so the console stays usable
     if(!imu_.available()) {
-      LOG(LOG_FATAL, "IMU missing - critical error\n");
+      if(report) LOG(LOG_FATAL, "IMU missing - critical error\n");
+      if(driveMode_ != DRIVE_OFF) switchDrive(DRIVE_OFF);   // stays off when the IMU comes back
       leftMotor_.set(0);
       rightMotor_.set(0);
+      imu_.update();                     // looks for it again
     }
     if(!DOBattStatus::batt.available()) {
-      LOG(LOG_FATAL, "Battery missing - critical error\n");
+      if(report) LOG(LOG_FATAL, "Battery missing - critical error\n");
       leftMotor_.set(0);
       rightMotor_.set(0);
     }
     
     return RES_SUBSYS_HW_DEPENDENCY_MISSING;
-  }
-
-  // Look for battery undervoltage
-  if((Runloop::runloop.getSequenceNumber() % 100) == 0) {
-    Runloop::runloop.excuseOverrun();
-    stepPowerProtect();
   }
 
   // Check if SD card was changed: every second while there is one (to notice its removal), every 10 s without
@@ -372,37 +381,35 @@ Result DODroid::step() {
 }
 
 bb::Result DODroid::stepPowerProtect() {
-  DOBattStatus::batt.updateVoltage();
-  DOBattStatus::batt.updateCurrent();
+  if((Runloop::runloop.getSequenceNumber() % 100) == 0) DOBattStatus::batt.updateCurrent();
+  if(!DOBattStatus::batt.updateVoltage()) return RES_OK;
+  if(!battWatch_.update(DOBattStatus::batt.voltage(), millis())) return RES_OK;
 
+  // CRITICAL: switch everything off (except the neck servo, so that we don't drop the head) until a restart.
+  // With this operation status the runloop calls stepIfNotStarted() from now on: no drive or head control, but
+  // radio, telemetry, E-stop and console keep working.
+  Runloop::runloop.excuseOverrun();
+  switchDrive(DRIVE_OFF);
+  leftMotor_.set(0);
+  rightMotor_.set(0);
+  bb::Servos::servos.switchTorque(SERVO_HEAD_PITCH, false);
+  bb::Servos::servos.switchTorque(SERVO_HEAD_HEADING, false);
+  bb::Servos::servos.switchTorque(SERVO_HEAD_ROLL, false);
+  setLED(LED_STATUS, RED);
+  operationStatus_ = RES_DROID_VOLTAGE_TOO_LOW;
+  reportPowerLock();
+  return operationStatus_;
+}
 
-  // CRITICAL: Switch everything off (except the neck servo, so that we don't drop the head) and go into endless loop if power 
-  if(DOBattStatus::batt.voltage() > 2.0 &&
-      DOBattStatus::batt.voltage() < POWER_BATT_MIN) {
-    leftMotor_.set(0);
-    rightMotor_.set(0);
-    bb::Servos::servos.switchTorque(SERVO_HEAD_PITCH, false);
-    bb::Servos::servos.switchTorque(SERVO_HEAD_HEADING, false);
-    bb::Servos::servos.switchTorque(SERVO_HEAD_ROLL, false);
-
-    setLED(LED_STATUS, RED);
-    operationStatus_ = RES_SUBSYS_HW_DEPENDENCY_MISSING;
-    while(true) {
-      int i=0;
-      if(i%5 == 0) {
-        DOSound::sound.playSystemSound(SystemSounds::VOLTAGE_TOO_LOW);
-        LOG(LOG_ERROR, "Voltage too low (%.fV), system disabled!\n", DOBattStatus::batt.voltage());
-        sendTelemetry();
-      }
-      i++;
-      delay(1000);
-    }
-  }
-  
-  return RES_OK;
+void DODroid::reportPowerLock() {
+  Runloop::runloop.excuseOverrun();
+  DOSound::sound.playFolder(1, SystemSounds::VOLTAGE_TOO_LOW, true);   // playSystemSound() would block for 1.2 s
+  LOG(LOG_ERROR, "Voltage too low (%.1fV), drive and head are off until a restart\n", DOBattStatus::batt.voltage());
 }
 
 bb::Result DODroid::stepHead() {
+  if(estopLatched()) return RES_OK;   // the servos hold their last position
+
   float p, r, h, dr, dp, dh, ax, ay, az;
   imu_.getFilteredPRH(p, r, h);
   imu_.getAccelMeasurement(ax, ay, az);
@@ -477,6 +484,12 @@ void DODroid::updateHeading() {
 }
 
 bb::Result DODroid::stepDrive() {
+  if(estopLatched()) {
+    leftMotor_.brake(255);   // set(0) would let the wheels roll
+    rightMotor_.brake(255);
+    return RES_OK;
+  }
+
   if(EPSILON(remVel_) && EPSILON(remTurn_) && params_.autoPosControl == true) { 
       if(WRAPPEDDIFF(millis(), msSinceDriveInput_, ULONG_MAX) > 500 && 
           driveMode_ == DRIVE_VEL) {
@@ -519,7 +532,13 @@ bb::Result DODroid::stepDrive() {
 
 bb::Result DODroid::stepIfNotStarted() {
   protocol_.step();
-  if(imu_.available()) imu_.update();
+  bb::FlashStore::store.step();
+  if(battWatch_.locked()) {
+    leftMotor_.set(0);
+    rightMotor_.set(0);
+    if((Runloop::runloop.getSequenceNumber() % 500) == 0) reportPowerLock();   // every 5 s
+  }
+  imu_.update();
   leftEncoder_.update();
   rightEncoder_.update();
   if((Runloop::runloop.getSequenceNumber() % 4) == 0) {
@@ -611,6 +630,17 @@ void DODroid::commTimeoutCB(Protocol* proto, float seconds) {
   setLED(LED_COMM, RED, false);
 }
 
+// E-stop: freeze. D-O stands without balancing, so the drive goes off; stepDrive() brakes the wheels and stepHead()
+// leaves the servos where they are while the E-stop is latched. The drive stays off after the reset.
+void DODroid::estopCB() {
+  LOG(LOG_ERROR, "E-stop - freezing. \"d-o estop reset\" clears it\n");
+  switchDrive(DRIVE_OFF);
+}
+
+bool DODroid::estopLatched() {
+  return receiver_ != nullptr && receiver_->estopLatched();
+}
+
 void DODroid::dataFinishedCB(const NodeAddr& addr, uint8_t seqnum) {
   static unsigned long last = millis();
   static unsigned long flashDelay = 250;
@@ -628,6 +658,19 @@ void DODroid::dataFinishedCB(const NodeAddr& addr, uint8_t seqnum) {
 }
 
 void DODroid::switchDrive(DriveMode mode) {
+  if(mode != DRIVE_OFF && estopLatched()) {
+    LOG(LOG_ERROR, "E-stop latched, drive stays off\n");
+    return;
+  }
+  if(mode != DRIVE_OFF && battWatch_.locked()) {
+    LOG(LOG_ERROR, "Battery too low, drive stays off\n");
+    return;
+  }
+  if(mode != DRIVE_OFF && !imu_.available()) {
+    LOG(LOG_ERROR, "No IMU, drive stays off\n");
+    return;
+  }
+
   lSpeedController_.reset();
   lSpeedController_.setGoal(0);
   rSpeedController_.reset();
@@ -696,6 +739,9 @@ String DODroid::statusLine() {
   if(imu_.available()) str = str + ", IMU OK";
   else str = str + ", IMU Error";  
 
+  if(estopLatched()) str += ", E-STOP latched";
+  if(battWatch_.locked()) str += ", battery too low, locked";
+
   return str;
 }
 
@@ -721,6 +767,7 @@ void DODroid::printExtendedStatus(ConsoleStream *stream) {
   stream->printf("IMU:\n");
   stream->printf("\tPitch %.2f Roll %.2f Heading %.2f\n", p, r, h);
   stream->printf("\tAx %.2f Ay %.2f Az %.2f\n", ax, ay, az);
+  stream->printf("\tFailed reads %lu, bus resets %lu, dropouts %lu\n", imu_.failedReadsTotal(), imu_.busResets(), imu_.dropouts());
 
   DOBattStatus::batt.updateCurrent();
   DOBattStatus::batt.updateVoltage();
@@ -732,6 +779,7 @@ Result DODroid::handleConsoleCommand(const std::vector<String>& words, ConsoleSt
 
   if(words[0] == "selftest") {
     if(words.size() != 1) return RES_CMD_INVALID_ARGUMENT_COUNT;
+    if(estopLatched() || battWatch_.locked()) return RES_CMD_FAILURE;   // it moves the wheels and the head
     Runloop::runloop.excuseOverrun();
     return selfTest(stream);
   } 
@@ -760,6 +808,17 @@ Result DODroid::handleConsoleCommand(const std::vector<String>& words, ConsoleSt
       switchDrive(DRIVE_VEL);
       return RES_OK;
     } else return RES_CMD_INVALID_ARGUMENT;
+  }
+
+  else if(words[0] == "estop") {
+    if(receiver_ == nullptr) return RES_SUBSYS_RESOURCE_NOT_AVAILABLE;
+    if(words.size() > 2) return RES_CMD_INVALID_ARGUMENT_COUNT;
+    if(words.size() == 2) {
+      if(words[1] != "reset") return RES_CMD_INVALID_ARGUMENT;
+      receiver_->resetEstop(); // the sticks must be centred once before they drive again
+    }
+    stream->printf("E-stop %s\n", receiver_->estopLatched() ? "latched" : "not latched");
+    return RES_OK;
   }
 
   else if(words[0] == "set_aerials") {
@@ -854,13 +913,14 @@ void DODroid::applyParameters() {
 Result DODroid::sendTelemetry() {
   Telemetry telem{}; // zeroed: fields not set below must not carry stack garbage (estopLatched did)
 
-  telem.overallStatus = (operationStatus_ == RES_OK) ? Telemetry::STATUS_OK : Telemetry::STATUS_ERROR;
+  telem.overallStatus = (operationStatus_ == RES_OK && imu_.available()) ? Telemetry::STATUS_OK : Telemetry::STATUS_ERROR;
 
   if(DOBattStatus::batt.available() == false) {
     telem.batteryStatus = Telemetry::STATUS_ERROR;
     telem.batteryVoltage = 0;
   } else {
-    if(DOBattStatus::batt.voltage() < 3.0) telem.batteryStatus = Telemetry::STATUS_DEGRADED;
+    if(battWatch_.locked()) telem.batteryStatus = Telemetry::STATUS_ERROR;
+    else if(DOBattStatus::batt.voltage() < 3.0 || battWatch_.warning()) telem.batteryStatus = Telemetry::STATUS_DEGRADED;
     else telem.batteryStatus = Telemetry::STATUS_OK;
 
     telem.batteryVoltage = DOBattStatus::batt.voltage();

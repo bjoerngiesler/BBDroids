@@ -78,6 +78,7 @@ struct DOParams {
 // Battery constants
 static const float POWER_BATT_NONE = 5.0;  // Everything under this means we're connected to USB.
 static const float POWER_BATT_MIN  = 13.0; // Minimum voltage - below this, everything switches off to save the LiPos.
+static const float POWER_BATT_WARN = 13.6; // Below this, the telemetry reports the battery as degraded.
 static const float POWER_BATT_MAX  = 16.0; // Maximum voltage - above this, we're overvolting and will probably breal stuff.
 
 // Selftest Constants
@@ -124,6 +125,7 @@ static const uint8_t P_DYNAMIXEL_TX    = 14; // Must be usable as Serial TX
 
 // I2C Peripherals
 static const uint8_t BATT_STATUS_ADDR  = 0x40;
+static const uint32_t I2C_CLOCK        = 400000UL;  // the INA219 and the MKR's charger chip are only specified for 400 kHz
 static const uint8_t IMU_ADDR          = 0x6a;
 static const uint8_t AERIAL_ADDR       = 0x17;
 static const uint8_t HEADCAM_ADDR      = 0x18; // optional camera (Utilities/HeadCam): gets our clock for time stamps

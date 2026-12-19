@@ -60,7 +60,7 @@ void setup() {
   Serial.println("Starting up...");
 
   Wire.begin();
-  Wire.setClock(1000000UL);
+  Wire.setClock(I2C_CLOCK);
 
   setupBoardComm();
 

@@ -1,6 +1,7 @@
 #if !defined(DODROID_H)
 #define DODROID_H
 
+#include "DOBattWatch.h"
 #include <LibBB.h>
 #include <LibBBRemotes.h>
 #include <Adafruit_NeoPixel.h>
@@ -50,6 +51,7 @@ public:
 	virtual Result step();
   virtual Result stepIfNotStarted();
   Result stepPowerProtect();
+  void reportPowerLock();
   Result stepDrive();
   Result stepHead();
 
@@ -82,6 +84,8 @@ public:
   void headAnnealCB(float val);
   void playSoundCB(float val, uint8_t folder);
   void commTimeoutCB(Protocol* proto, float seconds);
+  void estopCB();
+  bool estopLatched();
   void dataFinishedCB(const NodeAddr& addr, uint8_t seqnum);
 
   void switchDrive(DriveMode mode);
@@ -180,6 +184,8 @@ protected:
   MXBProtocol protocol_;
   //MSatProtocol protocol_;
   Receiver *receiver_;
+
+  DOBattWatch battWatch_{POWER_BATT_MIN, POWER_BATT_WARN};
 };
 
 #endif
