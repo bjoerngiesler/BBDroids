@@ -160,7 +160,6 @@ Result DODroid::initialize(Uart* remoteUart) {
   uint8_t volInput = receiver_->addInput("vol", remVol_);
   uint8_t primDMI = receiver_->addInput("drvVel", [this](float v){primaryDriveButtonCB(v);});
   uint8_t secDMI = receiver_->addInput("drvPos", [this](float v){secondaryDriveButtonCB(v);});
-  uint8_t headAnnealInput = receiver_->addInput("headAnneal", [this](float v){headAnnealCB(v);});
   uint8_t play1Input = receiver_->addInput("playGreet", [this](float v){playSoundCB(v, 2);});
   uint8_t play2Input = receiver_->addInput("playHappy", [this](float v){playSoundCB(v, 3);});
   uint8_t play3Input = receiver_->addInput("playSad", [this](float v){playSoundCB(v, 4);});
@@ -172,13 +171,12 @@ Result DODroid::initialize(Uart* remoteUart) {
 
   receiver_->setMix(turnInput, AxisMix(0, INTERP_LIN_CENTERED));
   receiver_->setMix(velInput, AxisMix(1, INTERP_LIN_CENTERED));
-  receiver_->setMix(headPInput, AxisMix(2, INTERP_LIN_CENTERED));
-  receiver_->setMix(headRInput, AxisMix(3, INTERP_LIN_CENTERED));
+  receiver_->setMix(headPInput, AxisMix(bb::rmt::AXIS_ROT_P, INTERP_LIN_CENTERED));
+  receiver_->setMix(headRInput, AxisMix(bb::rmt::AXIS_ROT_R, INTERP_LIN_CENTERED));
   receiver_->setMix(headHInput, AxisMix(4, INTERP_LIN_CENTERED));
   receiver_->setMix(volInput, AxisMix(8, INTERP_LIN_POSITIVE));
   receiver_->setMix(play1Input, AxisMix(11, INTERP_LIN_POSITIVE));
   receiver_->setMix(play2Input, AxisMix(12, INTERP_LIN_POSITIVE));
-  receiver_->setMix(headAnnealInput, AxisMix(13, INTERP_LIN_POSITIVE));
   receiver_->setMix(play3Input, AxisMix(14, INTERP_LIN_POSITIVE));
   receiver_->setMix(primDMI, AxisMix(15, INTERP_LIN_POSITIVE));
   
@@ -188,6 +186,10 @@ Result DODroid::initialize(Uart* remoteUart) {
   receiver_->setMix(twitch2Input, AxisMix(17+SECONDARY_ADD, INTERP_LIN_POSITIVE));
   receiver_->setMix(twitch3Input, AxisMix(18+SECONDARY_ADD, INTERP_LIN_POSITIVE));
 
+  // The head follows the remote's rotation only while this is held. Put it on any button of a remote (Actions... >
+  // On buttons...). It ends by itself on a lost link and an E-stop.
+  receiver_->actions().group("Head").addHold("Move", [this](bool on) { headMove_.hold(on); });
+
   // After an E-stop or a lost link the stick must be centred once. The library only does this by itself for the
   // standard input names ("Speed", "TurnRate").
   receiver_->setRequiresNeutralToArm(turnInput, true);
@@ -195,6 +197,9 @@ Result DODroid::initialize(Uart* remoteUart) {
   receiver_->setEstopCallback([this]() { estopCB(); });
   receiver_->setRemoteEstopReset(true);   // "Clear E-Stop" on the remote; the drive stays off until switched on
 
+  receiver_->setDataReceivedCallback([this](const NodeAddr&, uint8_t, const void* data, uint8_t) {
+    ctrlStats_[((const MControlPacket*)data)->primary ? 0 : 1].received(millis());
+  });
   receiver_->setDataFinishedCallback([this](const NodeAddr& addr, uint8_t seqnum) { dataFinishedCB(addr, seqnum); });
 
   // Pairing, mixes (also those changed from a remote) and the channel survive restarts; BBRemotes saves them
@@ -254,14 +259,12 @@ Result DODroid::start(ConsoleStream* stream) {
 
   setControlParameters();
 
-  annealH_ = annealP_ = annealR_ = 0;
-
   started_ = true;
   operationStatus_ = RES_OK;
   setLED(LED_STATUS, GREEN);
   setEyes(head::EYE_COLOR_WHITE, 10, 150, head::EYE_COLOR_WHITE, 10, 150);
   updateHead();
-  statusPixels_.show();
+  showPixels();
 
   return operationStatus_;
 }
@@ -376,7 +379,7 @@ Result DODroid::step() {
     else setLED(LED_STATUS, YELLOW, false);
   }
 
-  statusPixels_.show();
+  showPixels();
 
   return RES_OK;
 }
@@ -441,12 +444,16 @@ bb::Result DODroid::stepHead() {
     neck = constrain(neck, -params_.neckRange, params_.neckRange);
     bb::Servos::servos.setGoalPos(SERVO_NECK, 180 + neck);
 
+    const float remote[] = {remP_*180.0f, remR_*180.0f, remH_*180.0f};
+    const float range[] = {params_.headPitchRange, params_.headRollRange, params_.headHeadingRange};
+    headMove_.update(remote, range, params_.faHeadAnnealDelay, params_.faHeadAnnealTime, millis());
+
     float headPitch = -nod;
-    headPitch += remoteP_;
+    headPitch += headMove_.angle(DOHeadMove::PITCH);
     headPitch += params_.faHeadPitchSpeedSP*speedSP;
     bb::Servos::servos.setGoalPos(SERVO_HEAD_PITCH, 180 + headPitch);
-    bb::Servos::servos.setGoalPos(SERVO_HEAD_HEADING, 180.0 + params_.faHeadHeadingTurn * dh + remoteH_);
-    bb::Servos::servos.setGoalPos(SERVO_HEAD_ROLL, 180.0 - params_.faHeadRollTurn * dh + remoteR_);
+    bb::Servos::servos.setGoalPos(SERVO_HEAD_HEADING, 180.0 + params_.faHeadHeadingTurn * dh + headMove_.angle(DOHeadMove::HEADING));
+    bb::Servos::servos.setGoalPos(SERVO_HEAD_ROLL, 180.0 - params_.faHeadRollTurn * dh + headMove_.angle(DOHeadMove::ROLL));
   } else {
     bb::Servos::servos.setGoalPos(SERVO_NECK, 180);
   }
@@ -550,7 +557,7 @@ bb::Result DODroid::stepIfNotStarted() {
     DOBattStatus::batt.updateCurrent();
   }
 
-  statusPixels_.show();
+  showPixels();
 
   return RES_OK;
 }
@@ -592,34 +599,6 @@ void DODroid::playSoundCB(float val, uint8_t folder) {
   } else if(playFolderBtnPressed_[folder] == true && val < 0.5) {
     bb::printf("%d Released now\n", folder);
     playFolderBtnPressed_[folder] = false;
-  }
-}
-
-void DODroid::headAnnealCB(float val) {
-  if(val > 0.5) {
-    annealR_ = 0;
-    annealP_ = 0;
-    annealH_ = 0;
-    remoteP_ = remP_ * 180.0;
-    remoteR_ = remR_ * 180.0;
-    remoteH_ = remH_ * 180.0;
-    annealDelay_ = params_.faHeadAnnealDelay;
-  } else {
-    if(annealDelay_ > 0) {
-      annealDelay_ -= Runloop::runloop.cycleTimeSeconds()*4;
-      if(annealDelay_ < 0) {
-        annealR_ = remoteR_ / (params_.faHeadAnnealTime / (bb::Runloop::runloop.cycleTimeSeconds()*4));
-        annealP_ = remoteP_ / (params_.faHeadAnnealTime / (bb::Runloop::runloop.cycleTimeSeconds()*4));
-        annealH_ = remoteH_ / (params_.faHeadAnnealTime / (bb::Runloop::runloop.cycleTimeSeconds()*4));
-      } 
-    }
-    
-    if(fabs(remoteR_ - annealR_) <= fabs(annealR_)) remoteR_ = annealR_ = 0;
-    else remoteR_ -= annealR_;
-    if(fabs(remoteP_ - annealP_) <= fabs(annealP_)) remoteP_ = annealP_ = 0;
-    else remoteP_ -= annealP_;
-    if(fabs(remoteH_ - annealH_) <= fabs(annealH_)) remoteH_ = annealH_ = 0;
-    else remoteH_ -= annealH_;
   }
 }
 
@@ -750,9 +729,17 @@ void DODroid::printExtendedStatus(ConsoleStream *stream) {
   stream->printf("Started: %s\n", started_?"yes":"no");
   stream->printf("Operation status: %s\n", errorMessage(operationStatus_));
 
-  stream->printf("Control packets received:\n");
-  stream->printf("\tFrom left remote: %d\n", numLeftCtrlPackets_);
-  stream->printf("\tFrom right remote: %d\n", numRightCtrlPackets_);
+  stream->printf("Control packets received since the last status:\n");
+  float secs = (millis() - ctrlStatsSinceMS_) / 1000.0f;
+  for(int i=0; i<2; i++) {
+    const CtrlStats& c = ctrlStats_[i];
+    stream->printf("\t%s remote: %lu, %.1f per second, longest gap %lu ms, %lu gaps over 100 ms\n", i == 0 ? "Primary" : "Secondary",
+                   c.count, secs > 0 ? c.count/secs : 0.0f, c.maxGapMS, c.lateCount);
+    ctrlStats_[i] = CtrlStats();
+  }
+  ctrlStatsSinceMS_ = millis();
+  stream->printf("Damaged packets from the XBee since startup: %lu\n", protocol_.damagedFrames());
+  stream->printf("Head/Move: %s\n", headMove_.held() ? "held" : "not held");
 
   stream->printf("Motors:\n");
   leftEncoder_.update();
@@ -894,8 +881,8 @@ void DODroid::registerParameters() {
   fa.add("head_roll_turn", params_.faHeadRollTurn).help("Head roll on turn speed");
   fa.add("head_heading_turn", params_.faHeadHeadingTurn).help("Head heading on turn speed");
   fa.add("aerial_speed", params_.faAerialSpeedSP).help("Aerial position on wheel speed setpoint");
-  fa.add("head_anneal_time", params_.faHeadAnnealTime).help("Time for the head axes to return to 0 after control is released, s");
-  fa.add("head_anneal_delay", params_.faHeadAnnealDelay).help("Delay before the head returns to 0 after the button is released, s");
+  fa.add("head_anneal_time", params_.faHeadAnnealTime).help("Time for the head axes to return to 0 after Head/Move ends, s");
+  fa.add("head_anneal_delay", params_.faHeadAnnealDelay).help("Delay before the head returns to 0 after Head/Move ends, s");
 }
 
 void DODroid::applyParameters() {
@@ -1038,9 +1025,20 @@ bool DODroid::getAerials(uint8_t& a1, uint8_t& a2, uint8_t& a3) {
   return true;
 }
 
+// show() blocks all interrupts for 90 us, long enough to lose a byte from the XBee (one every 43 us at 230400 bps) and with
+// it a packet. So only when something changed, not in every cycle.
+void DODroid::showPixels() {
+  bool changed = false;
+  for(int i=0; i<3; i++) {
+    uint32_t c = statusPixels_.getPixelColor(i);
+    if(c != shownPixels_[i]) { shownPixels_[i] = c; changed = true; }
+  }
+  if(changed) statusPixels_.show();
+}
+
 Result DODroid::setLED(WhichLED which, uint8_t r, uint8_t g, uint8_t b, bool autoshow) {
   statusPixels_.setPixelColor(int(which), r, g, b);
-  if(autoshow)   statusPixels_.show();
+  if(autoshow) showPixels();
   return RES_OK;
 }
 

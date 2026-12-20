@@ -134,8 +134,8 @@ Result BB8::initialize(Uart* remoteUart) {
 
   receiver_->setMix(turnInput, AxisMix(0, INTERP_LIN_CENTERED));
   receiver_->setMix(velInput, AxisMix(1, INTERP_LIN_CENTERED));
-  receiver_->setMix(headPInput, AxisMix(2, INTERP_LIN_CENTERED));
-  receiver_->setMix(headRInput, AxisMix(3, INTERP_LIN_CENTERED));
+  receiver_->setMix(headPInput, AxisMix(bb::rmt::AXIS_ROT_P, INTERP_LIN_CENTERED));
+  receiver_->setMix(headRInput, AxisMix(bb::rmt::AXIS_ROT_R, INTERP_LIN_CENTERED));
   receiver_->setMix(headHInput, AxisMix(4, INTERP_LIN_CENTERED));
   receiver_->setMix(headCtlInput, AxisMix(13, INTERP_LIN_POSITIVE));
   receiver_->setMix(primDMI, AxisMix(15, INTERP_LIN_POSITIVE));

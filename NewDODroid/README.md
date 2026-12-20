@@ -142,13 +142,12 @@ The wiki's [Usage](https://github.com/bjoerngiesler/BBDroids/wiki/25-D%E2%80%90O
 |----------------|-------------|--------|
 | Stick horizontal | `turn` | Turn rate |
 | Stick vertical | `vel` | Speed |
-| Remote roll | `headP` | Head pitch (while button 3 is held) |
-| Remote pitch | `headR` | Head roll (while button 3 is held) |
-| Remote heading | `headH` | Head heading (while button 3 is held) |
+| Remote pitch | `headP` | Head pitch (while the action "Head/Move" is held) |
+| Remote roll | `headR` | Head roll (while "Head/Move" is held) |
+| Remote heading | `headH` | Head heading (while "Head/Move" is held) |
 | Potentiometer 1 | `vol` | Sound volume |
 | Button 1 | `playGreet` | Next greeting sound (folder 02) |
 | Button 2 | `playHappy` | Next happy sound (folder 03) |
-| Button 3 | `headAnneal` | Head follows the remote's orientation while held, then returns to center |
 | Button 4 | `playSad` | Next sad sound (folder 04) |
 | Stick button | `drvVel` | Drive off / velocity mode |
 
@@ -162,9 +161,9 @@ The wiki's [Usage](https://github.com/bjoerngiesler/BBDroids/wiki/25-D%E2%80%90O
 | Right top button | `twitch2` | Twitch aerial 2 |
 | Confirm button | `twitch3` | Twitch aerial 3 |
 
-Head pitch follows the remote's roll and head roll its pitch. This is probably due to how the IMU is oriented in the remotes, and still needs to be checked.
+The head follows the remote only while the hold action "Head/Move" is held. Put it on a button of the remote first (Actions... > On buttons...). The head then follows how far the remote turns from where it was when the hold began.
 
-After button 3 is released, the head waits `FreeAnim.head_anneal_delay` seconds, then moves back to center over `FreeAnim.head_anneal_time` seconds.
+After the button is released, the head waits `FreeAnim.head_anneal_delay` seconds, then moves back to center over `FreeAnim.head_anneal_time` seconds.
 
 ## Parameters
 

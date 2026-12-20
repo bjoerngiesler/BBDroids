@@ -41,11 +41,6 @@ Result Mouse::initialize() {
         return RES_SUBSYS_HW_DEPENDENCY_MISSING;
     }
 
-    ActionRegistry& a = ActionRegistry::global();
-    a.group("Mouse").addTrigger("Trigger", [this]() { Serial.printf("Trigger pressed\n"); });
-    a.group("Mouse").addToggle("Toggle", [this](bool open) { Serial.printf("Toggle pressed: %s\n", (open ? "ON" : "OFF")); });
-    a.group("Mouse").addHold("Hold", [this](bool pressed) { Serial.printf("Hold pressed: %s\n", (pressed ? "YES" : "NO")); });
-
     // 2. The droid's inputs, each with its default mix: which remote axis drives it, and how. The standard names
     //    (INPUT_NAME_SPEED, ...) tell the library these are drive inputs: they only follow the stick once it has
     //    been centered after boot or a lost link, so the droid never drives off with a deflected stick. (Other
@@ -58,23 +53,28 @@ Result Mouse::initialize() {
                             {AxisID(AXIS_BTN1 + i), INTERP_LIN_POSITIVE});
     }
 
-    // 3. Keep pairing and mixes across restarts, in the ESP32's NVS. The protocol saves them by itself whenever
-    //    they change. Restore after adding the inputs, so stored mixes replace the defaults.
+    // 3. Actions: what the droid can do besides driving. Remotes show them in a menu.
+    ActionRegistry& a = receiver_->actions();
+    a.group("Mouse").addTrigger("Trigger", [this]() { Serial.printf("Trigger pressed\n"); });
+    a.group("Mouse").addToggle("Toggle", [this](bool open) { Serial.printf("Toggle pressed: %s\n", (open ? "ON" : "OFF")); });
+    a.group("Mouse").addHold("Hold", [this](bool pressed) { Serial.printf("Hold pressed: %s\n", (pressed ? "YES" : "NO")); });
+
+    // 4. Parameters a remote can read and change
+    ParameterGroup& drive = protocol_.parameters().group("Drive");
+    drive.add("maxSpeed", maxSpeed_).range(0, 90).step(1).help("Drive servo deflection at full speed, degrees");
+    drive.add("maxSteer", maxSteer_).range(0, 90).step(1).help("Steering servo deflection at full turn, degrees");
+
+    // 5. Keep pairing, mixes and parameters across restarts, in the ESP32's NVS. The protocol saves pairing and
+    //    mixes by itself whenever they change, parameters when the remote saves them. Restore after adding inputs
+    //    and parameters, so stored values replace the defaults.
     useNVSStorage(protocol_);
     protocol_.restore();
 
-    // 4. What happens when the link is lost. Required: a receiver without it refuses to operate. The library has
+    // 6. What happens when the link is lost. Required: a receiver without it refuses to operate. The library has
     //    already set the inputs to 0 when this is called, so steering and drive go to neutral in step().
     protocol_.setCommTimeoutWatchdog(0.25, [](Protocol*, float s) { bb::printf("No remote for %.2f s: stopping\n", s); });
     // E-stop (both top buttons + Confirm on a Monaco remote): inputs to 0, latched until reset ("estop" below)
     receiver_->setEstopCallback([]() { bb::printf("E-STOP\n"); });
-
-    // 5. Parameters a remote can read and change, stored in NVS when the remote saves them
-    useNVSStorage(bb::rmt::ParameterRegistry::global());
-    bb::rmt::ParameterGroup& drive = bb::rmt::ParameterRegistry::global().group("Drive");
-    drive.add("maxSpeed", maxSpeed_).range(0, 90).step(1).help("Drive servo deflection at full speed, degrees");
-    drive.add("maxSteer", maxSteer_).range(0, 90).step(1).help("Steering servo deflection at full turn, degrees");
-    bb::rmt::ParameterRegistry::global().load();
     // ---------------------------------------------------------------------------------------------------------
 
     return Subsystem::initialize();

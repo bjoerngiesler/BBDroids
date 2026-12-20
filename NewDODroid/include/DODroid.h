@@ -2,6 +2,7 @@
 #define DODROID_H
 
 #include "DOBattWatch.h"
+#include "DOHeadMove.h"
 #include <LibBB.h>
 #include <LibBBRemotes.h>
 #include <Adafruit_NeoPixel.h>
@@ -81,7 +82,6 @@ public:
 
   void primaryDriveButtonCB(float val);
   void secondaryDriveButtonCB(float val);
-  void headAnnealCB(float val);
   void playSoundCB(float val, uint8_t folder);
   void commTimeoutCB(Protocol* proto, float seconds);
   void estopCB();
@@ -122,6 +122,8 @@ public:
 
   Result setLED(WhichLED which, uint8_t r, uint8_t g, uint8_t b, bool autoshow = true);
   Result setLED(WhichLED which, WhatColor color, bool autoshow = true);
+  void showPixels();
+  uint32_t shownPixels_[3] = {0, 0, 0};
   void setLEDBrightness(uint8_t brightness);
 
 protected:
@@ -137,8 +139,7 @@ protected:
   float remoteAerial1_, remoteAerial2_, remoteAerial3_;
 
   float remP_, remR_, remH_;                        // these are set by the remote
-  float remoteP_, remoteH_, remoteR_;               // these are what actually goes into the head
-  float annealP_, annealH_, annealR_, annealDelay_; // these are used to update remote{PRH}_ when button is released
+  DOHeadMove headMove_;                             // what actually goes into the head, while Head/Move is held
 
   float lean_;
 
@@ -166,7 +167,19 @@ protected:
 
   bb::LowPassFilter leanFilter_;
 
-  int numLeftCtrlPackets_, numRightCtrlPackets_;
+  // Control packets that arrived since the last "d-o status": [0] primary remote, [1] secondary
+  struct CtrlStats {
+    unsigned long count = 0, lateCount = 0, maxGapMS = 0, lastMS = 0;   // late: more than 100 ms after the one before
+    void received(unsigned long ms) {
+      if(count++ > 0) {
+        unsigned long gap = ms - lastMS;
+        if(gap > maxGapMS) maxGapMS = gap;
+        if(gap > 100) lateCount++;
+      }
+      lastMS = ms;
+    }
+  } ctrlStats_[2];
+  unsigned long ctrlStatsSinceMS_ = 0;
   uint8_t lastLeftSeqnum_, lastRightSeqnum_;
   unsigned long msLastLeftCtrlPacket_, msLastRightCtrlPacket_, msLastPrimaryCtrlPacket_;
   bb::ControlPacket lastPrimaryCtrlPacket_, lastSecondaryCtrlPacket_;
