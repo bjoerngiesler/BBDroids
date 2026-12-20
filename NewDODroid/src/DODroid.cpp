@@ -193,6 +193,7 @@ Result DODroid::initialize(Uart* remoteUart) {
   receiver_->setRequiresNeutralToArm(turnInput, true);
   receiver_->setRequiresNeutralToArm(velInput, true);
   receiver_->setEstopCallback([this]() { estopCB(); });
+  receiver_->setRemoteEstopReset(true);   // "Clear E-Stop" on the remote; the drive stays off until switched on
 
   receiver_->setDataFinishedCallback([this](const NodeAddr& addr, uint8_t seqnum) { dataFinishedCB(addr, seqnum); });
 
@@ -633,7 +634,7 @@ void DODroid::commTimeoutCB(Protocol* proto, float seconds) {
 // E-stop: freeze. D-O stands without balancing, so the drive goes off; stepDrive() brakes the wheels and stepHead()
 // leaves the servos where they are while the E-stop is latched. The drive stays off after the reset.
 void DODroid::estopCB() {
-  LOG(LOG_ERROR, "E-stop - freezing. \"d-o estop reset\" clears it\n");
+  LOG(LOG_ERROR, "E-stop - freezing. \"d-o estop reset\" or the remote's droid menu clears it\n");
   switchDrive(DRIVE_OFF);
 }
 
