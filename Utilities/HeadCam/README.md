@@ -10,7 +10,7 @@ clock. The laptop can then match images with telemetry exactly, without guessing
   in its fast mode). Each
   image carries `X-Timestamp` (this board's clock, seconds since boot, at the start of the frame), and, while
   synchronised with the droid, `X-Droid-Time` (the droid's `millis()` at the same moment, with fractions).
-- **Clock synchronisation:** NewDODroid writes its time since boot (microseconds, 64 bit) to the HeadCam over
+- **Clock synchronisation:** DODroid writes its time since boot (microseconds, 64 bit) to the HeadCam over
   I2C ten times a second. The HeadCam stamps each message on arrival and takes the smallest difference over the
   last 5 s as the offset. On a computer test (`test/test_clocksync.cpp`) with 2 ms of jitter and 30 ppm clock
   drift the error stays below 0.3 ms.
@@ -28,7 +28,7 @@ clock. The laptop can then match images with telemetry exactly, without guessing
 | D4 (GPIO5) | I2C SDA (the bus the head board at 0x17 is on) |
 | D5 (GPIO6) | I2C SCL |
 
-The HeadCam answers at **0x18**. The bus runs at 1 MHz (NewDODroid `main.cpp`), as for the head board; the
+The HeadCam answers at **0x18**. The bus runs at 1 MHz (DODroid `main.cpp`), as for the head board; the
 pull-ups are already on the bus. Leave the Sense board's SD card out: its chip select shares GPIO21 with the LED.
 The camera draws up to about 300 mA with Wi-Fi.
 
@@ -47,7 +47,7 @@ The serial console (115200 baud) prints the address.
 
 ## Build
 
-Open this folder in VS Code with PlatformIO and upload, or `pio run -t upload`. The droid needs NewDODroid with
+Open this folder in VS Code with PlatformIO and upload, or `pio run -t upload`. The droid needs DODroid with
 the HeadCam synchronisation (it looks for the HeadCam every 5 s and says "HeadCam found" in its log).
 
 Then, on the laptop:

@@ -34,7 +34,7 @@ Then search for **"DOSim"** (or **"BB8Sim"**, **"BoxSim"**) from a remote or Mon
 
 ### D-O
 
-As NewDODroid: inputs, default mixes and parameters (DOParams) in groups `drive`, `pid`, `head` and `fa`, 26 extended telemetry channels (groups `base`, `body`, `drive`, `head`, `ctrl`). It says it's a D-O type droid with the model `DO`.
+As DODroid: inputs, default mixes and parameters (DOParams) in groups `drive`, `pid`, `head` and `fa`, 26 extended telemetry channels (groups `base`, `body`, `drive`, `head`, `ctrl`). It says it's a D-O type droid with the model `DO`.
 
 ### BB-8
 

@@ -2,6 +2,7 @@
 #define DODRIVECONTROLLER_H
 
 #include <LibBB.h>
+#include "DOHeadingControl.h"
 
 using namespace bb;
 
@@ -11,8 +12,13 @@ public:
 
   virtual void setGoalVelocity(float goalVel);
   virtual float goalVelocity() { return goalVel_; }
+  float currentVelocity() { return curVel_; }   // the goal velocity after the acceleration ramp
   virtual void setAcceleration(float accel);
   virtual void setGoalRotation(float goalRot);
+  float currentRotation() { return curRot_; }   // the goal rotation after the acceleration ramp
+  void setHeadingControl(DOHeadingControl* heading) { heading_ = heading; }
+  //! Drive switched on: start from standstill and from the present heading
+  void reset();
   void setDeadband(float deadband);
 
   // These are used by the controller framework, do not call directly.
@@ -28,6 +34,7 @@ protected:
   bb::ControlOutput &left_, &right_;
   unsigned long lastCycleUS_;
   float maxSpeed_;
+  DOHeadingControl* heading_ = nullptr;
 };
 
 class DOVelControlInput: public bb::ControlInput {

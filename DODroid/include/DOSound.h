@@ -4,14 +4,12 @@
 #include <Arduino.h>
 #include <wiring_private.h>
 
-//#define DFPLAYERMINI_FAST
+#define DFPLAYERMINI_FAST
 #if defined(DFPLAYERMINI_FAST)
 #include <DFPlayerMini_Fast.h>
 #else
 #include <DFRobotDFPlayerMini.h>
 #endif 
-#define ALWAYS_DUMB_MODE
-
 #include <map>
 
 #define CHECK_SDCARD

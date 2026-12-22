@@ -7,17 +7,17 @@
 // Basic Droid Config
 static const bb::DroidType DROID_TYPE = bb::DroidType::DROID_DO;
 static const char*         DROID_NAME = "Generic D-O";
-static const uint8_t       BUILDER_ID = 0; // Reserved values: 0 Bjoern, 1 Felix, 2 Micke, 3 Brad, 4 Lars, 5 Lukas
 static const uint8_t       DROID_ID   = 0;
 static const float         WHEEL_CIRCUMFERENCE = 722.566;              // Wheel circumference in mm for D-O, required to convert between speed over ground to encoder ticks
 static const float         WHEEL_TICKS_PER_TURN = 979.2 * (97.0/18.0); // 979.2 ticks per one turn of the drive gear, 18 teeth on the drive gear, 97 teeth on the main gear.
 static const float         WHEEL_DISTANCE = 95.0;                      // Distance between the drive wheels
-static const bool          HEAD_COUNTERWEIGHT = true;                  // set to false if you're running without a head counterweight
+static const bool          HEAD_COUNTERWEIGHT = true;                  // Set to false if you're running without a head counterweight
+static const float         NECK_GEAR = 1.69;                           // Neck servo degrees per degree of neck motion -- an assumption (as in the BBRemotes Simulator), only used for telemetry; measure!
 
 // Parameters - all of these can be set from the commandline and stored in flash.
 struct DOParams {
     float neckRange         = 45.0; // Careful with this, easy to nosedive if the drive controller and neck aren't working together well.
-    float neckOffset        = -2.0;
+    float neckOffset        = 0.0;
     float headRollRange     = 45.0;
     float headRollOffset    = 0.0;
     float headPitchRange    = 45.0; 
@@ -31,7 +31,7 @@ struct DOParams {
     float wheelKi           = 0.8;
     float wheelKd           = 0.0;
 
-    float balKp             = 20;
+    float balKp             = 32;    // tuned 2026-12-14: lean while driving 12.5° at 20, 8.4° at 36; above ~30 it rocks a little more
     float balKi             = 0;
     float balKd             = 0;
 
@@ -52,6 +52,9 @@ struct DOParams {
     float speedAxisGain     = 1.0;
     float rotAxisGain       = 0.4;
 
+    float headingKp         = 5;     // heading control while driving (DOHeadingControl.h), both 0: off
+    float headingKd         = 2;
+
     float leanHeadToBody    = 0.0;
 
     // Free animation parameters. 
@@ -70,14 +73,12 @@ struct DOParams {
     float faHeadAnnealDelay  = .3;     // Delay before we anneal the head position if button is released
 
     bool autoPosControl      = true;
-
-    bb::HWAddress leftRemoteAddress = {0,0};
-    bb::HWAddress rightRemoteAddress = {0,0};
 };
 
 // Battery constants
 static const float POWER_BATT_NONE = 5.0;  // Everything under this means we're connected to USB.
 static const float POWER_BATT_MIN  = 13.0; // Minimum voltage - below this, everything switches off to save the LiPos.
+static const float POWER_BATT_WARN = 13.6; // Below this, the telemetry reports the battery as degraded.
 static const float POWER_BATT_MAX  = 16.0; // Maximum voltage - above this, we're overvolting and will probably breal stuff.
 
 // Selftest Constants
@@ -124,7 +125,9 @@ static const uint8_t P_DYNAMIXEL_TX    = 14; // Must be usable as Serial TX
 
 // I2C Peripherals
 static const uint8_t BATT_STATUS_ADDR  = 0x40;
+static const uint32_t I2C_CLOCK        = 400000UL;  // the INA219 and the MKR's charger chip are only specified for 400 kHz
 static const uint8_t IMU_ADDR          = 0x6a;
 static const uint8_t AERIAL_ADDR       = 0x17;
+static const uint8_t HEADCAM_ADDR      = 0x18; // optional camera (Utilities/HeadCam): gets our clock for time stamps
 
 #endif // DOCONFIG_H

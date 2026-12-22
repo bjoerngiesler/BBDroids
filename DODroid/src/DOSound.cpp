@@ -10,11 +10,7 @@ DOSound DOSound::sound;
 
 DOSound::DOSound(uint8_t volume, bool debug) {
   available_ = false;
-#if defined(ALWAYS_DUMB_MODE)
-  dumbMode_ = true;
-#else
   dumbMode_ = false;
-#endif
   fileCount_ = -1;
   ser_ = nullptr;
   volume_ = 20;
@@ -36,6 +32,10 @@ bool DOSound::begin() {
   bb::printf("Setting up sound... ");
   ser_->begin(9600);
   if(dfp_.begin(*ser_, debug_)) {
+    // Queries (numSdTracks() in checkSDCard()) wait this long for an answer. A DFPlayer answers within a few
+    // tens of ms; without one (not connected, no power), 1000 ms here blocked the droid for 2 s every second
+    // -- the remote's packets piled up in the UART and pairing replies came too late.
+    dfp_.setTimeout(100);
     for(int i=0; i<DOSOUND_REPEATS; i++) {
       dfp_.volume(volume_);
       delayMicroseconds(DOSOUND_DELAY_US);
@@ -57,7 +57,6 @@ bool DOSound::playSound(unsigned int fileNumber) {
     bb::printf("Sound system not available!\n");
     return false;
   }
-
 #if 0
   for(int i=0; i<DOSOUND_REPEATS; i++) {
     dfp_.stop();
@@ -172,6 +171,7 @@ bool DOSound::setVolume(uint8_t vol) {
 
 bool DOSound::checkSDCard() {
   if(dumbMode_) {
+    bb::printf("Dumb mode, not checking SD card\n");
     return false;
   }
 

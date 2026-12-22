@@ -22,7 +22,7 @@ Both position controllers use the average encoder position in mm (`DOPosControlI
 
 ## Obstacle course and zoom
 
-- **Obstacle course** (button "Load obstacle course"): the same course as in the BB-8 simulations, from `../../BB8Droid/sim/course.js` (one source, inserted by `build.py`): 5-cone slalom, ramps at 5 / 10 / 12.5 / 15 %, 10 % seesaw that tips under the droid's weight, straight ahead from the start. Cone hits are counted.
+- **Obstacle course** (button "Load obstacle course"): the same course as in the BB-8 simulations, from `../../../BB8Droid/sim/course.js` (one source, inserted by `build.py`): 5-cone slalom, ramps at 5 / 10 / 12.5 / 15 %, 10 % seesaw that tips under the droid's weight, straight ahead from the start. Cone hits are counted.
 - The physics uses the slope at the wheel contact along the heading. When it changes (ramp edges, seesaw, turning on a slope), chassis and neck keep their world attitude (the slope-frame state is shifted). D-O has no roll plane in this model, so the sideways component of a slope is ignored.
 - In velocity mode D-O stalls on the steeper ramps at low speed (stick 0.3: start of the 10 % ramp; stick 0.6: rising half of the seesaw): the balance controller subtracts the chassis angle needed on the slope from the wheel speed setpoint, as on the BB-8.
 - **Zoom** slider (and mouse wheel) for the 3D view, 0.5 ... 10x.

@@ -2,15 +2,21 @@
 #include "DOConfig.h"
 #include "DOBattStatus.h"
 #include "DOSound.h"
+#include "BuilderID.h"
 #include <SAMD_PWM.h>
 #include <map>
 #include "../resources/systemsounds.h"
 
 #include "DOHeadInterface.h"
 
+static const char* REMOTE_STATE_KEY = "bbr.state";   // BBRemotes' stored state in bb::FlashStore
+
+#include <MCS/BBRMPacket.h>
+
+#define SD_CARD_CHECK 0    // periodic SD card check in step(), see there
+
 DODroid DODroid::droid;
 DOParams DODroid::params_;
-bb::ConfigStorage::HANDLE DODroid::paramsHandle_;
 static head::Parameters headParameters_;
 static int eyesOffset_ = 0;
 
@@ -63,7 +69,9 @@ DODroid::DODroid():
   autoPosController_(posInput_, posOutput_),
   posController_(posInput_, posOutput_),
 
-  statusPixels_(3, P_STATUS_NEOPIXEL, NEO_GRB+NEO_KHZ800)
+  statusPixels_(3, P_STATUS_NEOPIXEL, NEO_GRB+NEO_KHZ800),
+
+  receiver_(nullptr)
 {
   // Pull down the GND pins for the motor controllers.
   pinMode(PULL_DOWN_15, OUTPUT);
@@ -81,10 +89,11 @@ DODroid::DODroid():
   help_ = "Available commands:\n"\
 "\tstatus\t\tPrint Status\n"\
 "\tselftest\tRun self test\n"\
-"\tsafety {on|off}\tSwitch safety functions on/off\n"\
 "\tdrive {off|pos|vel}\tSwitch drive system to off, position control, or velocity control\n"\
 "\tplay_sound [<folder>] <num>\tPlay sound\n"\
-"\tset_aerials A1 [A2 A3]\tMove aerials. A1, A2, A3: Angle between 0 and 180\n";
+"\testop [reset]\tShow whether the E-stop is latched, or clear it\n"\
+"\tset_aerials A1 [A2 A3]\tMove aerials. A1, A2, A3: Angle between 0 and 180\n"\
+"Parameters and the crash report are top-level commands: params, param, store, crash\n";
   started_ = false;
 
   operationStatus_ = RES_SUBSYS_NOT_STARTED;
@@ -96,70 +105,26 @@ DODroid::DODroid():
   msLastLeftCtrlPacket_ = msLastRightCtrlPacket_ = msLastPrimaryCtrlPacket_ = 0;
 }
 
-Result DODroid::initialize() {
-  addParameter("neck_range", "Neck servo movement range", params_.neckRange, -INT_MAX, INT_MAX);
-  addParameter("neck_offset", "Neck servo offset", params_.neckOffset, -INT_MAX, INT_MAX);
-  addParameter("head_roll_range", "Head roll servo movement range", params_.headRollRange, -INT_MAX, INT_MAX);
-  addParameter("head_roll_offset", "Head roll servo servo offset", params_.headRollOffset, -INT_MAX, INT_MAX);
-  addParameter("head_pitch_range", "Head pitch servo movement range", params_.headPitchRange, -INT_MAX, INT_MAX);
-  addParameter("head_pitch_offset", "Head pitch servo offset", params_.headPitchOffset, -INT_MAX, INT_MAX);
-  addParameter("head_heading_range", "Head heading servo movement range", params_.headHeadingRange, -INT_MAX, INT_MAX);
-  addParameter("head_heading_offset", "Head heading servo servo offset", params_.headHeadingOffset, -INT_MAX, INT_MAX);
-
-  addParameter("mot_deadband", "Deadband for drive motors", params_.motorDeadband, 0, 255);
-
-  addParameter("wheel_kp", "Proportional constant for wheel speed PID controller", params_.wheelKp, -INT_MAX, INT_MAX);
-  addParameter("wheel_ki", "Integrative constant for wheel speed PID controller", params_.wheelKi, -INT_MAX, INT_MAX);
-  addParameter("wheel_kd", "Derivative constant for wheel speed PID controller", params_.wheelKd, -INT_MAX, INT_MAX);
-
-  addParameter("bal_kp", "Proportional constant for balance PID controller", params_.balKp, -INT_MAX, INT_MAX);
-  addParameter("bal_ki", "Integrative constant for balance PID controller", params_.balKi, -INT_MAX, INT_MAX);
-  addParameter("bal_kd", "Derivative constant for balance PID controller", params_.balKd, -INT_MAX, INT_MAX);
-
-  addParameter("auto_pos_kp", "Proportional constant for position PID controller", params_.autoPosKp, -INT_MAX, INT_MAX);
-  addParameter("auto_pos_ki", "Integrative constant for position PID controller", params_.autoPosKi, -INT_MAX, INT_MAX);
-  addParameter("auto_pos_kd", "Derivative constant for position PID controller", params_.autoPosKd, -INT_MAX, INT_MAX);
-
-  addParameter("pos_kp", "Proportional constant for position PID controller", params_.posKp, -INT_MAX, INT_MAX);
-  addParameter("pos_ki", "Integrative constant for position PID controller", params_.posKi, -INT_MAX, INT_MAX);
-  addParameter("pos_kd", "Derivative constant for position PID controller", params_.posKd, -INT_MAX, INT_MAX);
-
-  addParameter("accel", "Acceleration in mm/s^2", params_.accel, -INT_MAX, INT_MAX);
-  addParameter("max_speed", "Maximum speed (only honored in speed control mode)", params_.maxSpeed, 0, INT_MAX);
-  addParameter("speed_axis_gain", "Gain for controller speed axis", params_.speedAxisGain, -INT_MAX, INT_MAX);
-  addParameter("rot_axis_gain", "Gain for controller rot axis", params_.rotAxisGain, -INT_MAX, INT_MAX);
-
-  addParameter("lean_head_to_body", "Lean multiplier to counter head motion with body motion", params_.leanHeadToBody, -INT_MAX, INT_MAX);
-
-  addParameter("aerial_offset", "Offset for aerials", params_.aerialOffset, -INT_MAX, INT_MAX);
-  addParameter("aerial_anim", "Animation angle for aerials", params_.aerialAnim, -INT_MAX, INT_MAX);
-
-  addParameter("fa_neck_imu_pitch", "Free Anim - neck on IMU pitch", params_.faNeckIMUPitch, -INT_MAX, INT_MAX);
-  addParameter("fa_neck_imu_accel", "Free Anim - neck on IMU accel", params_.faNeckIMUAccel, -INT_MAX, INT_MAX);
-  addParameter("fa_neck_sp_accel", "Free Anim - neck on accel setpoint", params_.faNeckSPAccel, -INT_MAX, INT_MAX);
-  addParameter("fa_neck_speed", "Free Anim - neck on wheel speed", params_.faNeckSpeed, -INT_MAX, INT_MAX);
-  addParameter("fa_neck_speed_sp", "Free Anim - neck on wheel speed setpoint", params_.faNeckSpeedSP, -INT_MAX, INT_MAX);
-  addParameter("fa_head_pitch_speed_sp", "Free Anim - head pitch on wheel speed setpoint", params_.faHeadPitchSpeedSP, -INT_MAX, INT_MAX);
-  addParameter("fa_head_roll_turn", "Free Anim: Head roll on turn speed", params_.faHeadRollTurn, -INT_MAX, INT_MAX);
-  addParameter("fa_head_heading_turn", "Free Anim: Head heading on turn speed", params_.faHeadHeadingTurn, -INT_MAX, INT_MAX);
-  addParameter("fa_aerial_speed", "Free Anim: Aerial position on wheel speed setpoint", params_.faAerialSpeedSP, -INT_MAX, INT_MAX);
-  addParameter("fa_head_anneal_time", "Free Anim: Head anneal time", params_.faHeadAnnealTime, -INT_MAX, INT_MAX);
-
-  addParameter("auto_pos_control", "Automatically switch to position control", params_.autoPosControl);
+Result DODroid::initialize(Uart* remoteUart) {
+  registerParameters();
 
   configureTimers();
   leftMotor_.setCustomAnalogWrite(&customAnalogWrite);
   rightMotor_.setCustomAnalogWrite(&customAnalogWrite);
 
-  paramsHandle_ = ConfigStorage::storage.reserveBlock("d-o", sizeof(params_), (uint8_t*)&params_);
-  if(ConfigStorage::storage.blockIsValid(paramsHandle_)) {
-    LOG(LOG_INFO, "Storage block 0x%x is valid.\n", paramsHandle_);
-    ConfigStorage::storage.readBlock(paramsHandle_);
-    LOG(LOG_INFO, "Left Address: 0x%lx:%lx\n", params_.leftRemoteAddress.addrHi, params_.leftRemoteAddress.addrLo);
-  } else {
-    LOG(LOG_INFO, "Remote: Storage block 0x%x is invalid, using initialized parameters.\n", paramsHandle_);
-    ConfigStorage::storage.writeBlock(paramsHandle_);
-  }
+  // Parameters: served to Monaco Deck and the remotes by BBRemotes, saved on their "save" (or the console's
+  // store) to flash. Loaded before the controllers are set up from them (start(), setControlParameters()).
+  // Both live in LibBB's FlashStore (one 2 KB RAM image, BB_STORAGE_SIZE in platformio.ini): the parameter
+  // groups under the registry's keys, BBRemotes' stored state (pairing, mixes, channel) as REMOTE_STATE_KEY.
+  bb::FlashStore::store.begin();
+  bb::rmt::ParameterRegistry& registry = bb::rmt::ParameterRegistry::global();
+  registry.setStorageFunctions(
+    [](const std::string& key, void* data, size_t maxSize) { return bb::FlashStore::store.read(key.c_str(), data, maxSize); },
+    [](const std::string& key, const void* data, size_t size) { return bb::FlashStore::store.write(key.c_str(), data, size); });
+  registry.load();
+  registry.setChangeCallback([this](bb::rmt::ParameterGroup&, bb::rmt::Parameter&, bb::rmt::Parameter::Source) {
+    applyParameters();
+  });
 
   lSpeedController_.setAutoUpdate(false);
   rSpeedController_.setAutoUpdate(false);
@@ -170,7 +135,81 @@ Result DODroid::initialize() {
  
   imu_.setRotationAroundZ(bb::IMU::ROTATE_90);
 
-  setPacketSource(PACKET_SOURCE_DROID);
+  //setPacketSource(PACKET_SOURCE_DROID);
+
+  protocol_.init("DODroid", DEFAULT_RCHAN, DEFAULT_RPAN, remoteUart);
+  protocol_.setBuilderId(BUILDER_ID);
+  protocol_.setStationId(0);
+  protocol_.setDroidType(bb::rmt::DROID_TYPE_BALANCING_1AXIS); // goes out in discovery (station detail) and with the model query
+  protocol_.setModelName("DO");                       // the Transmitter loads DO/model.urdf
+  //protocol_.init(remoteUart);
+  receiver_ = protocol_.createReceiver();
+  if(receiver_ == nullptr) {
+    bb::printf("Could not create receiver\n");
+    return RES_SUBSYS_HW_DEPENDENCY_MISSING;
+  }
+
+  registerTelemetryChannels();
+
+  uint8_t turnInput = receiver_->addInput("turn", remTurn_);
+  uint8_t velInput = receiver_->addInput("vel", remVel_);
+  uint8_t headPInput = receiver_->addInput("headP", remP_);
+  uint8_t headRInput = receiver_->addInput("headR", remR_);
+  uint8_t headHInput = receiver_->addInput("headH", remH_);
+  uint8_t nodInput = receiver_->addInput("nod", remLean_);
+  uint8_t volInput = receiver_->addInput("vol", remVol_);
+  uint8_t primDMI = receiver_->addInput("drvVel", [this](float v){primaryDriveButtonCB(v);});
+  uint8_t secDMI = receiver_->addInput("drvPos", [this](float v){secondaryDriveButtonCB(v);});
+  uint8_t play1Input = receiver_->addInput("playGreet", [this](float v){playSoundCB(v, 2);});
+  uint8_t play2Input = receiver_->addInput("playHappy", [this](float v){playSoundCB(v, 3);});
+  uint8_t play3Input = receiver_->addInput("playSad", [this](float v){playSoundCB(v, 4);});
+  uint8_t twitch1Input = receiver_->addInput("twitch1", remAerial1_);
+  uint8_t twitch2Input = receiver_->addInput("twitch2", remAerial2_);
+  uint8_t twitch3Input = receiver_->addInput("twitch3", remAerial3_);
+
+  protocol_.setCommTimeoutWatchdog(0.5, [this](Protocol* p, float s) {commTimeoutCB(p, s);});
+
+  receiver_->setMix(turnInput, AxisMix(0, INTERP_LIN_CENTERED));
+  receiver_->setMix(velInput, AxisMix(1, INTERP_LIN_CENTERED));
+  receiver_->setMix(headPInput, AxisMix(bb::rmt::AXIS_ROT_P, INTERP_LIN_CENTERED));
+  receiver_->setMix(headRInput, AxisMix(bb::rmt::AXIS_ROT_R, INTERP_LIN_CENTERED));
+  receiver_->setMix(headHInput, AxisMix(4, INTERP_LIN_CENTERED));
+  receiver_->setMix(volInput, AxisMix(8, INTERP_LIN_POSITIVE));
+  receiver_->setMix(play1Input, AxisMix(11, INTERP_LIN_POSITIVE));
+  receiver_->setMix(play2Input, AxisMix(12, INTERP_LIN_POSITIVE));
+  receiver_->setMix(play3Input, AxisMix(14, INTERP_LIN_POSITIVE));
+  receiver_->setMix(primDMI, AxisMix(15, INTERP_LIN_POSITIVE));
+  
+  receiver_->setMix(nodInput, AxisMix(1+SECONDARY_ADD, INTERP_LIN_CENTERED));
+  receiver_->setMix(secDMI, AxisMix(15+SECONDARY_ADD, INTERP_LIN_POSITIVE));
+  receiver_->setMix(twitch1Input, AxisMix(16+SECONDARY_ADD, INTERP_LIN_POSITIVE));
+  receiver_->setMix(twitch2Input, AxisMix(17+SECONDARY_ADD, INTERP_LIN_POSITIVE));
+  receiver_->setMix(twitch3Input, AxisMix(18+SECONDARY_ADD, INTERP_LIN_POSITIVE));
+
+  // The head follows the remote's rotation only while this is held. Put it on any button of a remote (Actions... >
+  // On buttons...). It ends by itself on a lost link and an E-stop.
+  receiver_->actions().group("Head").addHold("Move", [this](bool on) { headMove_.hold(on); });
+
+  // After an E-stop or a lost link the stick must be centred once. The library only does this by itself for the
+  // standard input names ("Speed", "TurnRate").
+  receiver_->setRequiresNeutralToArm(turnInput, true);
+  receiver_->setRequiresNeutralToArm(velInput, true);
+  receiver_->setEstopCallback([this]() { estopCB(); });
+  receiver_->setRemoteEstopReset(true);   // "Clear E-Stop" on the remote; the drive stays off until switched on
+
+  receiver_->setDataReceivedCallback([this](const NodeAddr&, uint8_t, const void* data, uint8_t) {
+    ctrlStats_[((const MControlPacket*)data)->primary ? 0 : 1].received(millis());
+  });
+  receiver_->setDataFinishedCallback([this](const NodeAddr& addr, uint8_t seqnum) { dataFinishedCB(addr, seqnum); });
+
+  // Pairing, mixes (also those changed from a remote) and the channel survive restarts; BBRemotes saves them
+  // by itself whenever they change. Uploading new firmware erases the MKR's flash, so pair the remotes again
+  // once after that.
+  // a state of another size (a BBRemotes update changed it) isn't loaded: the droid starts unpaired
+  protocol_.setStorageFunctions(
+    [](void* data, size_t size) { return bb::FlashStore::store.read(REMOTE_STATE_KEY, data, size) == int(size); },
+    [](const void* data, size_t size) { return bb::FlashStore::store.write(REMOTE_STATE_KEY, data, size); });
+  protocol_.restore();
 
   return Subsystem::initialize();
 }
@@ -181,17 +220,18 @@ Result DODroid::start(ConsoleStream* stream) {
   servosOK_ = false;
   aerialsOK_ = false;
   driveMode_ = DRIVE_OFF;
-  driveSafety_ = true;
   headIsOn_ = false;
   pitchAtRest_ = 0;
   lastLeftSeqnum_ = 255;
   lastRightSeqnum_ = 255;
 
   DOSound::sound.begin();
+  imu_.setBusClock(I2C_CLOCK);
   imu_.begin(IMU_ADDR);
   DOBattStatus::batt.begin();
 
   //operationStatus_ = RES_OK;
+  battWatch_.reset();
   operationStatus_ = selfTest();
   if(bb::Servos::servos.hasServoWithID(SERVO_HEAD_HEADING) || 
      bb::Servos::servos.hasServoWithID(SERVO_HEAD_PITCH) || 
@@ -219,14 +259,12 @@ Result DODroid::start(ConsoleStream* stream) {
 
   setControlParameters();
 
-  annealH_ = annealP_ = annealR_ = 0;
-
   started_ = true;
   operationStatus_ = RES_OK;
   setLED(LED_STATUS, GREEN);
   setEyes(head::EYE_COLOR_WHITE, 10, 150, head::EYE_COLOR_WHITE, 10, 150);
   updateHead();
-  statusPixels_.show();
+  showPixels();
 
   return operationStatus_;
 }
@@ -264,27 +302,40 @@ void DODroid::setControlParameters() {
   balanceController_.reset();
   velOutput_.setAcceleration(params_.accel);
   velOutput_.setMaxSpeed(params_.maxSpeed);
+  heading_.setParameters(params_.headingKp, params_.headingKd, WHEEL_DISTANCE);
+  velOutput_.setHeadingControl(&heading_);
 
   autoPosController_.setControlParameters(params_.autoPosKp, params_.autoPosKi, params_.autoPosKd);
   posController_.setControlParameters(params_.posKp, params_.posKi, params_.posKd);
 }
 
 Result DODroid::step() {
+  protocol_.step();
+  bb::FlashStore::store.step();   // writes changes to flash shortly after the last one
+
   unsigned long seqnum = Runloop::runloop.getSequenceNumber();
+#if SD_CARD_CHECK
   static unsigned long lastSDCardCheck = millis();
+#endif
+
+  // Look for battery undervoltage, about 4 times a second (also without an IMU)
+  if((seqnum % 25) == 0 && stepPowerProtect() != RES_OK) return operationStatus_;
 
   // We're broken; still send out the state packet.
   if(!imu_.available() || !DOBattStatus::batt.available()) {
     if((seqnum % 4) == 0) {
-      fillAndSendStatePacket();
+      sendTelemetry();
     }
+    bool report = (seqnum % 100) == 0;   // about once a second, so the console stays usable
     if(!imu_.available()) {
-      LOG(LOG_FATAL, "IMU missing - critical error\n");
+      if(report) LOG(LOG_FATAL, "IMU missing - critical error\n");
+      if(driveMode_ != DRIVE_OFF) switchDrive(DRIVE_OFF);   // stays off when the IMU comes back
       leftMotor_.set(0);
       rightMotor_.set(0);
+      imu_.update();                     // looks for it again
     }
     if(!DOBattStatus::batt.available()) {
-      LOG(LOG_FATAL, "Battery missing - critical error\n");
+      if(report) LOG(LOG_FATAL, "Battery missing - critical error\n");
       leftMotor_.set(0);
       rightMotor_.set(0);
     }
@@ -292,23 +343,25 @@ Result DODroid::step() {
     return RES_SUBSYS_HW_DEPENDENCY_MISSING;
   }
 
-  // Look for battery undervoltage
-  if((Runloop::runloop.getSequenceNumber() % 100) == 0) {
-    Runloop::runloop.excuseOverrun();
-    stepPowerProtect();
-  }
-
-  // Check if SD card was changed
-  if(WRAPPEDDIFF(millis(), lastSDCardCheck, ULONG_MAX) > 1000 && driveMode_ == DRIVE_OFF) {
+  // Check if SD card was changed: every second while there is one (to notice its removal), every 10 s without
+  // (each check blocks for up to ~200 ms if the DFPlayer doesn't answer).
+  // Off for now because of that blocking: a card is only looked for at startup. TODO: check without blocking.
+#if SD_CARD_CHECK
+  unsigned long sdCheckInterval = DOSound::sound.sdCardInserted() ? 1000 : 10000;
+  if(WRAPPEDDIFF(millis(), lastSDCardCheck, ULONG_MAX) > sdCheckInterval && driveMode_ == DRIVE_OFF) {
     Runloop::runloop.excuseOverrun();
     DOSound::sound.checkSDCard();
     lastSDCardCheck = millis();
   }
+#endif
 
   // Encoder and IMU updates are needed for everything, so we do them here.
   leftEncoder_.update();  
   rightEncoder_.update();  
   imu_.update();
+  updateOdometry();
+  updateHeading();
+  syncHeadCam();
 
   // We only run head and drive control at 50Hz
   if((seqnum % 2) == 0) {
@@ -320,45 +373,47 @@ Result DODroid::step() {
   }
 
   if((seqnum % 4) == 0) {
-    fillAndSendStatePacket();
-    if(XBee::xbee.isStarted() && Servos::servos.isStarted()) setLED(LED_STATUS, GREEN, false);
+    sendTelemetry();
+    DOSound::sound.setVolume(remVol_*30);
+    if(Servos::servos.isStarted()) setLED(LED_STATUS, GREEN, false);
     else setLED(LED_STATUS, YELLOW, false);
   }
 
-  statusPixels_.show();
+  showPixels();
 
   return RES_OK;
 }
 
 bb::Result DODroid::stepPowerProtect() {
-  DOBattStatus::batt.updateVoltage();
-  DOBattStatus::batt.updateCurrent();
+  if((Runloop::runloop.getSequenceNumber() % 100) == 0) DOBattStatus::batt.updateCurrent();
+  if(!DOBattStatus::batt.updateVoltage()) return RES_OK;
+  if(!battWatch_.update(DOBattStatus::batt.voltage(), millis())) return RES_OK;
 
-  // CRITICAL: Switch everything off (except the neck servo, so that we don't drop the head) and go into endless loop if power 
-  if(DOBattStatus::batt.voltage() > 2.0 &&
-      DOBattStatus::batt.voltage() < POWER_BATT_MIN) {
-    leftMotor_.set(0);
-    rightMotor_.set(0);
-    bb::Servos::servos.switchTorque(SERVO_HEAD_PITCH, false);
-    bb::Servos::servos.switchTorque(SERVO_HEAD_HEADING, false);
-    bb::Servos::servos.switchTorque(SERVO_HEAD_ROLL, false);
+  // CRITICAL: switch everything off (except the neck servo, so that we don't drop the head) until a restart.
+  // With this operation status the runloop calls stepIfNotStarted() from now on: no drive or head control, but
+  // radio, telemetry, E-stop and console keep working.
+  Runloop::runloop.excuseOverrun();
+  switchDrive(DRIVE_OFF);
+  leftMotor_.set(0);
+  rightMotor_.set(0);
+  bb::Servos::servos.switchTorque(SERVO_HEAD_PITCH, false);
+  bb::Servos::servos.switchTorque(SERVO_HEAD_HEADING, false);
+  bb::Servos::servos.switchTorque(SERVO_HEAD_ROLL, false);
+  setLED(LED_STATUS, RED);
+  operationStatus_ = RES_DROID_VOLTAGE_TOO_LOW;
+  reportPowerLock();
+  return operationStatus_;
+}
 
-    while(true) {
-      int i=0;
-      if(i%2 == 0) setLED(LED_STATUS, RED);
-      else setLED(LED_STATUS, OFF);
-      if(i%5 == 0) {
-        DOSound::sound.playSystemSound(SystemSounds::VOLTAGE_TOO_LOW);
-        LOG(LOG_ERROR, "Voltage too low (%.fV), system disabled!\n", DOBattStatus::batt.voltage());
-      }
-      delay(1000);
-    }
-  }
-  
-  return RES_OK;
+void DODroid::reportPowerLock() {
+  Runloop::runloop.excuseOverrun();
+  DOSound::sound.playFolder(1, SystemSounds::VOLTAGE_TOO_LOW, true);   // playSystemSound() would block for 1.2 s
+  LOG(LOG_ERROR, "Voltage too low (%.1fV), drive and head are off until a restart\n", DOBattStatus::batt.voltage());
 }
 
 bb::Result DODroid::stepHead() {
+  if(estopLatched()) return RES_OK;   // the servos hold their last position
+
   float p, r, h, dr, dp, dh, ax, ay, az;
   imu_.getFilteredPRH(p, r, h);
   imu_.getAccelMeasurement(ax, ay, az);
@@ -371,71 +426,45 @@ bb::Result DODroid::stepHead() {
   float accelSP = (speedSP-speed);
   if(speedSP == 0) accelSP = 0;
 
-  if(servosOK_) {
+  if(servosOK_ /*&& headIsOn_*/) {
+    float nod = params_.faNeckIMUAccel*ax + params_.faNeckSPAccel*accelSP + params_.faNeckSpeed*speed;
+    if(speedSP < 0) nod += params_.faNeckSpeedSP*speedSP/2;
+    else nod += params_.faNeckSpeedSP*speedSP;
+
+    lean_ = leanFilter_.filter(-1 * remLean_ * params_.neckRange);
     if(headIsOn_) {
-      float nod;
-      if(HEAD_COUNTERWEIGHT == false) {
-        nod = params_.faNeckIMUAccel*ax + params_.faNeckSPAccel*accelSP + params_.faNeckSpeed*speed;
-        if(speedSP < 0) nod += params_.faNeckSpeedSP*speedSP/2;
-        else nod += params_.faNeckSpeedSP*speedSP;
-      } else {
-        nod = params_.faNeckIMUAccel*ax + params_.faNeckSPAccel*accelSP + params_.faNeckSpeed*speed;
-        if(speedSP < 0) nod += params_.faNeckSpeedSP*speedSP/2;
-        else nod += params_.faNeckSpeedSP*speedSP;
-      }
-      nod += lean_ + pitchAtRest_;
-
-      float neck = nod + params_.faNeckIMUPitch*p;
-      neck = constrain(neck, -params_.neckRange, params_.neckRange);
-      bb::Servos::servos.setGoalPos(SERVO_NECK, 180 + neck);
-
-      float headPitch = -nod;
-      headPitch += remoteP_;
-      headPitch += params_.faHeadPitchSpeedSP*speedSP;
-      bb::Servos::servos.setGoalPos(SERVO_HEAD_PITCH, 180 + headPitch);
-      bb::Servos::servos.setGoalPos(SERVO_HEAD_HEADING, 180.0 + params_.faHeadHeadingTurn * dh + remoteH_);
-      bb::Servos::servos.setGoalPos(SERVO_HEAD_ROLL, 180.0 - params_.faHeadRollTurn * dh + remoteR_);
-    } else {
-      bb::Servos::servos.setGoalPos(SERVO_NECK, 180);
+      balanceController_.setGoal(params_.leanHeadToBody*lean_-pitchAtRest_);
     }
+    nod += lean_ + pitchAtRest_;
+
+    // Moving the neck with the body pitch only works with a head counterweight: without one, the head's motion
+    // pitches the body, which moves the neck again -- the droid oscillates.
+    float neck = nod;
+    if(HEAD_COUNTERWEIGHT) neck += params_.faNeckIMUPitch*p;
+    neck = constrain(neck, -params_.neckRange, params_.neckRange);
+    bb::Servos::servos.setGoalPos(SERVO_NECK, 180 + neck);
+
+    const float remote[] = {remP_*180.0f, remR_*180.0f, remH_*180.0f};
+    const float range[] = {params_.headPitchRange, params_.headRollRange, params_.headHeadingRange};
+    headMove_.update(remote, range, params_.faHeadAnnealDelay, params_.faHeadAnnealTime, millis());
+
+    float headPitch = -nod;
+    headPitch += headMove_.angle(DOHeadMove::PITCH);
+    headPitch += params_.faHeadPitchSpeedSP*speedSP;
+    bb::Servos::servos.setGoalPos(SERVO_HEAD_PITCH, 180 + headPitch);
+    bb::Servos::servos.setGoalPos(SERVO_HEAD_HEADING, 180.0 + params_.faHeadHeadingTurn * dh + headMove_.angle(DOHeadMove::HEADING));
+    bb::Servos::servos.setGoalPos(SERVO_HEAD_ROLL, 180.0 - params_.faHeadRollTurn * dh + headMove_.angle(DOHeadMove::ROLL));
+  } else {
+    bb::Servos::servos.setGoalPos(SERVO_NECK, 180);
   }
-  
-  if(lastPrimaryCtrlPacket_.button3 == false && (float(millis())/1000.0f > annealTime_ + params_.faHeadAnnealDelay)) {
-    if(remoteP_ > 0.5) {
-      remoteP_ -= annealP_;
-      if(remoteP_ < 0) remoteP_ = 0;
-    } else if(remoteP_ < -0.5) {
-      remoteP_ += annealP_;
-      if(remoteP_ > 0) remoteP_ = 0;
-    } else remoteP_ = 0;
-
-    if(remoteH_ > 0.5) {
-      remoteH_ -= annealH_;
-      if(remoteH_ < 0) remoteH_ = 0;
-    } else if(remoteH_ < -0.5) {
-      remoteH_ += annealH_;
-      if(remoteH_ > 0) remoteH_ = 0;
-    } else remoteH_ = 0;
-
-    if(remoteR_ > 0.5) {
-      remoteR_ -= annealR_;
-      if(remoteR_ < 0) remoteR_ = 0;
-    } else if(remoteR_ < -0.5) {
-      remoteR_ += annealR_;
-      if(remoteR_ > 0) remoteR_ = 0;
-    } else remoteR_ = 0;
-  } else if(lastPrimaryCtrlPacket_.button3 == true){
-    annealTime_ = float(millis()) / 1000.0f;
-  }
-
+    
   if(aerialsOK_) {
     float aer = 90 + params_.aerialOffset + speedSP*params_.faAerialSpeedSP;
 
     aer = constrain(aer, 0, 180);
-    //LOG(LOG_INFO, "Setting aerials to %f %f %f\n", aer+remoteAerial1_, aer+remoteAerial2_, aer+remoteAerial3_);
-    setAerials(constrain(aer + remoteAerial1_, 0, 180), 
-               constrain(aer + remoteAerial2_, 0, 180),
-               constrain(aer + remoteAerial3_, 0, 180));
+    setAerials(constrain(aer + remAerial1_*params_.aerialAnim, 0, 180), 
+               constrain(aer + remAerial2_*params_.aerialAnim, 0, 180),
+               constrain(aer + remAerial3_*params_.aerialAnim, 0, 180));
 
     int eyePosInt = 150 + uint8_t(100.0*(speed / params_.maxSpeed)) + eyesOffset_;
     if(speed<0) eyePosInt = 150 + eyesOffset_;
@@ -451,13 +480,50 @@ bb::Result DODroid::stepHead() {
   return RES_OK;
 }
 
+void DODroid::updateHeading() {
+  unsigned long now = micros();
+  float dt = headingLastUS_ == 0 ? 0.0f : (now - headingLastUS_) / 1e6f;
+  headingLastUS_ = now;
+  if(!imu_.available() || dt <= 0 || dt > 0.5f) return;
+  float p, r, h, dp, dr, dh;
+  imu_.getFilteredPRH(p, r, h);
+  imu_.getGyroMeasurement(dp, dr, dh);
+  heading_.update(dh, p, r, leftEncoder_.presentPosition(true), rightEncoder_.presentPosition(true), dt);
+}
+
 bb::Result DODroid::stepDrive() {
-  unsigned long timeSinceLastPrimary = WRAPPEDDIFF(millis(), msLastPrimaryCtrlPacket_, ULONG_MAX);
-  if(timeSinceLastPrimary > 1000 && driveMode_ != DRIVE_OFF && driveSafety_ == true) {
-    LOG(LOG_INFO, "No control packet from primary in %ldms. Switching drive off.\n", timeSinceLastPrimary);
-    switchDrive(DRIVE_OFF);
-    DOSound::sound.playSystemSound(SystemSounds::DISCONNECTED);
+  if(estopLatched()) {
+    leftMotor_.brake(255);   // set(0) would let the wheels roll
+    rightMotor_.brake(255);
+    return RES_OK;
   }
+
+  if(EPSILON(remVel_) && EPSILON(remTurn_) && params_.autoPosControl == true) { 
+      if(WRAPPEDDIFF(millis(), msSinceDriveInput_, ULONG_MAX) > 500 && 
+          driveMode_ == DRIVE_VEL) {
+        bb::printf("No input - switching to auto pos\n");
+        switchDrive(DRIVE_AUTO_POS);
+      }
+    } else {
+      if(driveMode_ == DRIVE_AUTO_POS) { // We have drive input - switch to velocity control modex
+        switchDrive(DRIVE_VEL);
+      }
+      msSinceDriveInput_ = millis();
+    }
+
+  if(driveMode_ == DRIVE_VEL) {
+    float vel = remVel_, rot = remTurn_;
+
+    vel = constrain(vel * params_.maxSpeed * params_.speedAxisGain, -params_.maxSpeed, params_.maxSpeed);
+    rot = constrain(rot * params_.maxSpeed * params_.rotAxisGain, -params_.maxSpeed, params_.maxSpeed);
+
+    velOutput_.setGoalVelocity(vel);
+    velOutput_.setGoalRotation(rot);
+  } else if(driveMode_ == DRIVE_POS) {
+    float posDelta = remPos_ * 1000; // FIXME - should be a constant
+    posController_.setGoal(posControllerZero_ + posDelta);
+  }
+
 
   if(driveMode_ != DRIVE_OFF && leftMotorStatus_ == MOTOR_OK && rightMotorStatus_ == MOTOR_OK) {
     balanceController_.update();
@@ -473,23 +539,118 @@ bb::Result DODroid::stepDrive() {
 }
 
 bb::Result DODroid::stepIfNotStarted() {
-  if(imu_.available()) imu_.update();
+  protocol_.step();
+  bb::FlashStore::store.step();
+  if(battWatch_.locked()) {
+    leftMotor_.set(0);
+    rightMotor_.set(0);
+    if((Runloop::runloop.getSequenceNumber() % 500) == 0) reportPowerLock();   // every 5 s
+  }
+  imu_.update();
   leftEncoder_.update();
   rightEncoder_.update();
   if((Runloop::runloop.getSequenceNumber() % 4) == 0) {
-    fillAndSendStatePacket();
+    sendTelemetry();
   }
   if((Runloop::runloop.getSequenceNumber() % 100) == 0 && DOBattStatus::batt.available()) {
     DOBattStatus::batt.updateVoltage();
     DOBattStatus::batt.updateCurrent();
   }
 
-  statusPixels_.show();
+  showPixels();
 
   return RES_OK;
 }
 
+void DODroid::primaryDriveButtonCB(float val) {
+  static bool wasPressed = false;
+  if(wasPressed == false && val > 0.5) {
+    wasPressed = true;
+
+    if(driveMode_ == DRIVE_OFF) {
+      bb::printf("Primary btn - Switching to vel\n");
+      switchDrive(DRIVE_VEL);
+    } else switchDrive(DRIVE_OFF);
+  } else if(wasPressed == true && val < 0.5) {
+    wasPressed = false;
+  }
+}
+
+void DODroid::secondaryDriveButtonCB(float val) {
+  static bool wasPressed = false;
+  if(wasPressed == false && val > 0.5) {
+    wasPressed = true;
+
+    if(driveMode_ != DRIVE_POS) {
+      bb::printf("Secondary btn - switching to pos\n");
+      switchDrive(DRIVE_POS);
+    } else switchDrive(DRIVE_OFF);
+  } else if(wasPressed == true && val < 0.5) {
+    bb::printf("2 Released now\n", val);
+    wasPressed = false;
+  }
+}
+
+void DODroid::playSoundCB(float val, uint8_t folder) {
+  if(playFolderBtnPressed_[folder] == false && val > 0.5) {
+    playFolderBtnPressed_[folder] = true;
+
+    DOSound::sound.playFolderNext(folder);
+  } else if(playFolderBtnPressed_[folder] == true && val < 0.5) {
+    bb::printf("%d Released now\n", folder);
+    playFolderBtnPressed_[folder] = false;
+  }
+}
+
+void DODroid::commTimeoutCB(Protocol* proto, float seconds) {
+  if(driveMode_ != DRIVE_OFF) {
+    LOG(LOG_ERROR, "No primary control packet since %f seconds - switching drive system off\n", seconds);
+    switchDrive(DRIVE_OFF);
+  }
+  setLED(LED_COMM, RED, false);
+}
+
+// E-stop: freeze. D-O stands without balancing, so the drive goes off; stepDrive() brakes the wheels and stepHead()
+// leaves the servos where they are while the E-stop is latched. The drive stays off after the reset.
+void DODroid::estopCB() {
+  LOG(LOG_ERROR, "E-stop - freezing. \"d-o estop reset\" or the remote's droid menu clears it\n");
+  switchDrive(DRIVE_OFF);
+}
+
+bool DODroid::estopLatched() {
+  return receiver_ != nullptr && receiver_->estopLatched();
+}
+
+void DODroid::dataFinishedCB(const NodeAddr& addr, uint8_t seqnum) {
+  static unsigned long last = millis();
+  static unsigned long flashDelay = 250;
+  static bool on = false;
+
+  if(on == false && WRAPPEDDIFF(millis(), last, ULONG_MAX) > flashDelay) {
+    on = true;
+    setLED(LED_COMM, WHITE, false);
+    last = millis();
+  } else if(on == true && WRAPPEDDIFF(millis(), last, ULONG_MAX) > flashDelay) {
+    on = false;
+    setLED(LED_COMM, OFF, false);
+    last = millis();
+  }
+}
+
 void DODroid::switchDrive(DriveMode mode) {
+  if(mode != DRIVE_OFF && estopLatched()) {
+    LOG(LOG_ERROR, "E-stop latched, drive stays off\n");
+    return;
+  }
+  if(mode != DRIVE_OFF && battWatch_.locked()) {
+    LOG(LOG_ERROR, "Battery too low, drive stays off\n");
+    return;
+  }
+  if(mode != DRIVE_OFF && !imu_.available()) {
+    LOG(LOG_ERROR, "No IMU, drive stays off\n");
+    return;
+  }
+
   lSpeedController_.reset();
   lSpeedController_.setGoal(0);
   rSpeedController_.reset();
@@ -501,6 +662,8 @@ void DODroid::switchDrive(DriveMode mode) {
   posController_.reset();
   posController_.setPresentAsGoal();
   posControllerZero_ = posController_.present();
+
+  if(driveMode_ == DRIVE_OFF) velOutput_.reset();
 
   driveMode_ = mode;
   switch(driveMode_) {
@@ -556,6 +719,9 @@ String DODroid::statusLine() {
   if(imu_.available()) str = str + ", IMU OK";
   else str = str + ", IMU Error";  
 
+  if(estopLatched()) str += ", E-STOP latched";
+  if(battWatch_.locked()) str += ", battery too low, locked";
+
   return str;
 }
 
@@ -563,9 +729,17 @@ void DODroid::printExtendedStatus(ConsoleStream *stream) {
   stream->printf("Started: %s\n", started_?"yes":"no");
   stream->printf("Operation status: %s\n", errorMessage(operationStatus_));
 
-  stream->printf("Control packets received:\n");
-  stream->printf("\tFrom left remote: %d\n", numLeftCtrlPackets_);
-  stream->printf("\tFrom right remote: %d\n", numRightCtrlPackets_);
+  stream->printf("Control packets received since the last status:\n");
+  float secs = (millis() - ctrlStatsSinceMS_) / 1000.0f;
+  for(int i=0; i<2; i++) {
+    const CtrlStats& c = ctrlStats_[i];
+    stream->printf("\t%s remote: %lu, %.1f per second, longest gap %lu ms, %lu gaps over 100 ms\n", i == 0 ? "Primary" : "Secondary",
+                   c.count, secs > 0 ? c.count/secs : 0.0f, c.maxGapMS, c.lateCount);
+    ctrlStats_[i] = CtrlStats();
+  }
+  ctrlStatsSinceMS_ = millis();
+  stream->printf("Damaged packets from the XBee since startup: %lu\n", protocol_.damagedFrames());
+  stream->printf("Head/Move: %s\n", headMove_.held() ? "held" : "not held");
 
   stream->printf("Motors:\n");
   leftEncoder_.update();
@@ -581,201 +755,11 @@ void DODroid::printExtendedStatus(ConsoleStream *stream) {
   stream->printf("IMU:\n");
   stream->printf("\tPitch %.2f Roll %.2f Heading %.2f\n", p, r, h);
   stream->printf("\tAx %.2f Ay %.2f Az %.2f\n", ax, ay, az);
+  stream->printf("\tFailed reads %lu, bus resets %lu, dropouts %lu\n", imu_.failedReadsTotal(), imu_.busResets(), imu_.dropouts());
 
   DOBattStatus::batt.updateCurrent();
   DOBattStatus::batt.updateVoltage();
   stream->printf("Battery: %.2fmA, %.2fV\n", DOBattStatus::batt.current(), DOBattStatus::batt.voltage());
-}
-
-Result DODroid::incomingConfigPacket(const HWAddress& srcAddr, PacketSource source, uint8_t rssi, uint8_t seqnum, ConfigPacket& packet) {
-  if(source == PACKET_SOURCE_LEFT_REMOTE && packet.type == ConfigPacket::CONFIG_SET_LEFT_REMOTE_ID) {
-    LOG(LOG_INFO, "Setting left remote id to 0x%lx:%lx.\n", packet.cfgPayload.address.addrHi, packet.cfgPayload.address.addrLo);
-    params_.leftRemoteAddress = packet.cfgPayload.address;
-    ConfigStorage::storage.writeBlock(paramsHandle_);
-    ConfigStorage::storage.commit();
-    return RES_OK;
-  }
-  LOG(LOG_ERROR, "Error - packet of type %d from source %d\n", packet.type, source);
-  return RES_SUBSYS_COMM_ERROR;
-}
-
-Result DODroid::incomingControlPacket(const HWAddress& srcAddr, PacketSource source, uint8_t rssi, uint8_t seqnum, const ControlPacket& packet) {
-  if(commLEDOn_ == false) {
-    unsigned long ms = millis();
-    if(ms - msLastLeftCtrlPacket_ < 100) {
-      if(ms - msLastRightCtrlPacket_ < 100) {
-        // both coming in - white
-        setLED(LED_COMM, WHITE, false);
-      } else {
-        // Only left coming in - blue
-        setLED(LED_COMM, BLUE, false);
-      }
-    } else {
-      // Only right coming in - green
-      setLED(LED_COMM, GREEN, false);
-    }
-  
-    commLEDOn_ = true;
-    Runloop::runloop.scheduleTimedCallback(100, [=]{ setLED(LED_COMM, OFF); commLEDOn_ = false; });
-  }
-
-  // TOLERATE_PACKET_LOSS: Set this to 0 to get warnings as soon as individual packets are lost,
-  // > 0 to get a bit less noise on the console.
-#define TOLERATE_PACKET_LOSS 1
-
-  // Check for duplicates and lost packets
-  if(source == PACKET_SOURCE_LEFT_REMOTE) {
-    bb::printf("Packet from left\n");
-    if(seqnum == lastLeftSeqnum_) { // duplicate, caused by remote resend
-      return RES_OK;
-    }
-    if(lastLeftSeqnum_ != 255 && WRAPPEDDIFF(seqnum, lastLeftSeqnum_, 8) > TOLERATE_PACKET_LOSS+1) {
-      LOG(LOG_WARN, "Left control packet: seqnum %d, last %d, lost %d packets!\n", 
-                    seqnum, lastLeftSeqnum_, WRAPPEDDIFF(seqnum, lastLeftSeqnum_, 8)-1);
-    }
-    lastLeftSeqnum_ = seqnum;
-    numLeftCtrlPackets_++;
-    msLastLeftCtrlPacket_ = millis();
-  } else if(source == PACKET_SOURCE_RIGHT_REMOTE) {
-    if(seqnum == lastRightSeqnum_) { // duplicate, caused by remote resend
-      return RES_OK;
-    }
-    if(lastRightSeqnum_ != 255 && WRAPPEDDIFF(seqnum, lastRightSeqnum_, 8) > TOLERATE_PACKET_LOSS+1) {
-      LOG(LOG_WARN, "Right control packet: seqnum %d, last %d, lost %d packets!\n", 
-                    seqnum, lastRightSeqnum_, WRAPPEDDIFF(seqnum, lastRightSeqnum_, 8)-1);
-    }
-    lastRightSeqnum_ = seqnum;
-    numRightCtrlPackets_++;
-    msLastRightCtrlPacket_ = millis();
-  } else {
-    LOG(LOG_ERROR, "Control packet from unknown source %d\n", source);
-    return RES_SUBSYS_COMM_ERROR;
-  }
-
-  bb::printf("Packet primary: %d\n", packet.primary);
-  // Hardcoded axis / trigger mapping starts here
-  if(packet.primary == true) {
-    msLastPrimaryCtrlPacket_ = millis();
-    
-    // Joystick button switches drive mode
-    if(packet.button4 && !lastPrimaryCtrlPacket_.button4) {
-      if(driveMode_ == DRIVE_OFF || driveMode_ == DRIVE_POS) {
-        if(params_.autoPosControl == true) {
-          switchDrive(DRIVE_AUTO_POS);
-        } else {
-          switchDrive(DRIVE_VEL);
-        }
-      } else {
-        switchDrive(DRIVE_OFF);
-      }
-    }
-
-    // If button 3 is held, axes 2, 3, 4 (IMU rot) control the head
-    if(packet.button3) {
-      remoteR_ = packet.getAxis(2, ControlPacket::UNIT_DEGREES_CENTERED);
-      remoteP_ = packet.getAxis(3, ControlPacket::UNIT_DEGREES_CENTERED);
-      remoteH_ = packet.getAxis(4, ControlPacket::UNIT_DEGREES_CENTERED);
-      annealR_ = fabs(remoteR_ / (params_.faHeadAnnealTime / bb::Runloop::runloop.cycleTimeSeconds()));
-      annealP_ = fabs(remoteP_ / (params_.faHeadAnnealTime / bb::Runloop::runloop.cycleTimeSeconds()));
-      annealH_ = fabs(remoteH_ / (params_.faHeadAnnealTime / bb::Runloop::runloop.cycleTimeSeconds()));
-    }
-
-    // Button 0, 1, 2 play different sounds
-    if(packet.button0 && !lastPrimaryCtrlPacket_.button0) {
-      LOG(LOG_INFO, "Button 0 pressed on primary remote. Playing next sound in folder 2");
-      DOSound::sound.playFolderNext(2);
-    }
-    
-    if(packet.button1 && !lastPrimaryCtrlPacket_.button1) {
-      LOG(LOG_INFO, "Button 1 pressed on primary remote. Playing next sound in folder 3");
-      DOSound::sound.playFolderNext(3);
-    } 
-    
-    if(packet.button2 && !lastPrimaryCtrlPacket_.button2) {
-      LOG(LOG_INFO, "Button 2 pressed on primary remote. Playing next sound in folder 4");
-      DOSound::sound.playFolderNext(4);
-    }
-
-    // If drive system is on, joystick controls rotation and speed
-    if(driveMode_ != DRIVE_OFF) {
-      float rot = packet.getAxis(0);
-      float vel = packet.getAxis(1);
-
-      // Joystick at zero for >500ms and in velocity control mode? 
-      // ==> Switch to auto position control mode
-      if(EPSILON(vel) && EPSILON(rot) && params_.autoPosControl == true) { 
-        if(WRAPPEDDIFF(millis(), msSinceDriveInput_, ULONG_MAX) > 500 && 
-           driveMode_ == DRIVE_VEL) {
-          switchDrive(DRIVE_AUTO_POS);
-        }
-      } else { // We have drive input - switch to velocity control modex
-        if(driveMode_ == DRIVE_AUTO_POS) {
-          switchDrive(DRIVE_VEL);
-        }
-        msSinceDriveInput_ = millis();
-      }
-
-      if(driveMode_ == DRIVE_VEL) {
-        vel = constrain(vel * params_.maxSpeed * params_.speedAxisGain, -params_.maxSpeed, params_.maxSpeed);
-        rot = constrain(rot * params_.maxSpeed * params_.rotAxisGain, -params_.maxSpeed, params_.maxSpeed);
-        velOutput_.setGoalVelocity(vel);
-        velOutput_.setGoalRotation(rot);
-      } else if(driveMode_ == DRIVE_POS) {
-        float posDelta = packet.getAxis(1) * 1000; // FIXME - should be a constant
-        posController_.setGoal(posControllerZero_ + posDelta);
-        //rot = constrain(rot * params_.maxSpeed * params_.rotAxisGain, -params_.maxSpeed, params_.maxSpeed);
-        //velOutput_.setGoalRotation(rot);
-      }
-
-    } else {
-      setLED(LED_DRIVE, OFF, false);
-    }
-
-    DOSound::sound.setVolume(int(30.0 * packet.getAxis(8, bb::ControlPacket::UNIT_UNITY)));
-    eyesOffset_ = int(75.0 * packet.getAxis(9, bb::ControlPacket::UNIT_UNITY_CENTERED));
-    lastPrimaryCtrlPacket_ = packet;
-  } else { // secondary remote
-    // Joystick button switches drive mode
-    if(packet.button4 && !lastSecondaryCtrlPacket_.button4) {
-      if(driveMode_ != DRIVE_POS) {
-        switchDrive(DRIVE_POS);
-      } else {
-        switchDrive(DRIVE_OFF);
-      }
-    }
-    
-    lean_ = leanFilter_.filter(-1 * packet.getAxis(1, bb::ControlPacket::UNIT_UNITY_CENTERED) * params_.neckRange);
-
-    if(headIsOn_) {
-      balanceController_.setGoal(params_.leanHeadToBody*lean_-pitchAtRest_);
-    }
-
-    if(packet.button0 && !lastSecondaryCtrlPacket_.button0) {
-      LOG(LOG_INFO, "Button 0 pressed on secondary remote. Playing next sound in folder 5");
-      DOSound::sound.playFolderNext(5);
-    }
-    if(packet.button1 && !lastSecondaryCtrlPacket_.button1) {
-      LOG(LOG_INFO, "Button 1 pressed on secondary remote. Playing next sound in folder 6");
-      DOSound::sound.playFolderNext(6);
-    }
-    if(packet.button2 && !lastSecondaryCtrlPacket_.button2) {
-      LOG(LOG_INFO, "Button 2 pressed on secondary remote. Playing next sound in folder 7");
-      DOSound::sound.playFolderNext(7);
-    }
-
-    lastSecondaryCtrlPacket_ = packet;
-  }
-
-  if(source == PACKET_SOURCE_RIGHT_REMOTE) {
-    if(packet.button5) remoteAerial3_ = params_.aerialAnim;
-    else remoteAerial3_ = 0;
-    if(packet.button6) remoteAerial2_ = params_.aerialAnim;
-    else remoteAerial2_ = 0;
-    if(packet.button7) remoteAerial1_ = params_.aerialAnim;
-    else remoteAerial1_ = 0;
-  }
-
-  return RES_OK;
 }
 
 Result DODroid::handleConsoleCommand(const std::vector<String>& words, ConsoleStream *stream) {
@@ -783,6 +767,7 @@ Result DODroid::handleConsoleCommand(const std::vector<String>& words, ConsoleSt
 
   if(words[0] == "selftest") {
     if(words.size() != 1) return RES_CMD_INVALID_ARGUMENT_COUNT;
+    if(estopLatched() || battWatch_.locked()) return RES_CMD_FAILURE;   // it moves the wheels and the head
     Runloop::runloop.excuseOverrun();
     return selfTest(stream);
   } 
@@ -799,17 +784,6 @@ Result DODroid::handleConsoleCommand(const std::vector<String>& words, ConsoleSt
     return RES_OK;
   }
 
-  else if(words[0] == "safety") {
-    if(words.size() != 2) return RES_CMD_INVALID_ARGUMENT_COUNT;
-    if(words[1] == "off") {
-      driveSafety_ = false;
-      return RES_OK;
-    } else if(words[1] == "on") {
-      driveSafety_ = true;
-      return RES_OK;
-    } else return RES_CMD_INVALID_ARGUMENT;
-  }
-
   else if(words[0] == "drive") {
     if(words.size() != 2) return RES_CMD_INVALID_ARGUMENT_COUNT;
     if(words[1] == "off") {
@@ -822,6 +796,17 @@ Result DODroid::handleConsoleCommand(const std::vector<String>& words, ConsoleSt
       switchDrive(DRIVE_VEL);
       return RES_OK;
     } else return RES_CMD_INVALID_ARGUMENT;
+  }
+
+  else if(words[0] == "estop") {
+    if(receiver_ == nullptr) return RES_SUBSYS_RESOURCE_NOT_AVAILABLE;
+    if(words.size() > 2) return RES_CMD_INVALID_ARGUMENT_COUNT;
+    if(words.size() == 2) {
+      if(words[1] != "reset") return RES_CMD_INVALID_ARGUMENT;
+      receiver_->resetEstop(); // the sticks must be centred once before they drive again
+    }
+    stream->printf("E-stop %s\n", receiver_->estopLatched() ? "latched" : "not latched");
+    return RES_OK;
   }
 
   else if(words[0] == "set_aerials") {
@@ -841,10 +826,66 @@ Result DODroid::handleConsoleCommand(const std::vector<String>& words, ConsoleSt
   return bb::Subsystem::handleConsoleCommand(words, stream);
 }
 
-Result DODroid::setParameterValue(const String& name, const String& stringVal) {
-  Result retval = Subsystem::setParameterValue(name, stringVal);
-  if(retval != RES_OK) return retval;
+void DODroid::registerParameters() {
+  using bb::rmt::ParameterGroup;
+  using bb::rmt::ParameterRegistry;
 
+  ParameterGroup& servos = ParameterRegistry::global().group("Servos");
+  servos.add("neck_range", params_.neckRange).help("Neck servo movement range, degrees");
+  servos.add("neck_offset", params_.neckOffset).help("Neck servo offset, degrees");
+  servos.add("roll_range", params_.headRollRange).help("Head roll servo movement range, degrees");
+  servos.add("roll_offset", params_.headRollOffset).help("Head roll servo offset, degrees");
+  servos.add("pitch_range", params_.headPitchRange).help("Head pitch servo movement range, degrees");
+  servos.add("pitch_offset", params_.headPitchOffset).help("Head pitch servo offset, degrees");
+  servos.add("heading_range", params_.headHeadingRange).help("Head heading servo movement range, degrees");
+  servos.add("heading_offset", params_.headHeadingOffset).help("Head heading servo offset, degrees");
+
+  ParameterGroup& drive = ParameterRegistry::global().group("Drive");
+  drive.add("deadband", params_.motorDeadband).range(0, 255).help("Deadband for drive motors");
+  drive.add("wheel_kp", params_.wheelKp).help("Proportional constant for wheel speed PID controller");
+  drive.add("wheel_ki", params_.wheelKi).help("Integrative constant for wheel speed PID controller");
+  drive.add("wheel_kd", params_.wheelKd).help("Derivative constant for wheel speed PID controller");
+  drive.add("accel", params_.accel).help("Acceleration, mm/s^2");
+  drive.add("max_speed", params_.maxSpeed).min(0).help("Maximum speed, mm/s (only honored in speed control mode)");
+  drive.add("speed_axis_gain", params_.speedAxisGain).help("Gain for controller speed axis");
+  drive.add("rot_axis_gain", params_.rotAxisGain).help("Gain for controller rot axis");
+  drive.add("heading_kp", params_.headingKp).min(0).help("Heading control: turn rate per heading error, 1/s");
+  drive.add("heading_kd", params_.headingKd).min(0).help("Heading control: gain on the turn rate error");
+
+  ParameterGroup& balance = ParameterRegistry::global().group("Balance");
+  balance.add("kp", params_.balKp).help("Proportional constant for balance PID controller");
+  balance.add("ki", params_.balKi).help("Integrative constant for balance PID controller");
+  balance.add("kd", params_.balKd).help("Derivative constant for balance PID controller");
+  balance.add("lean_head_to_body", params_.leanHeadToBody).help("Lean multiplier to counter head motion with body motion");
+
+  ParameterGroup& pos = ParameterRegistry::global().group("Position");
+  pos.add("auto_control", params_.autoPosControl).help("Automatically switch to position control");
+  pos.add("auto_kp", params_.autoPosKp).help("Proportional constant for auto position PID controller");
+  pos.add("auto_ki", params_.autoPosKi).help("Integrative constant for auto position PID controller");
+  pos.add("auto_kd", params_.autoPosKd).help("Derivative constant for auto position PID controller");
+  pos.add("kp", params_.posKp).help("Proportional constant for position PID controller");
+  pos.add("ki", params_.posKi).help("Integrative constant for position PID controller");
+  pos.add("kd", params_.posKd).help("Derivative constant for position PID controller");
+
+  ParameterGroup& aerials = ParameterRegistry::global().group("Aerials");
+  aerials.add("offset", params_.aerialOffset).help("Offset for aerials, degrees");
+  aerials.add("anim", params_.aerialAnim).help("Animation angle for aerials, degrees");
+
+  ParameterGroup& fa = ParameterRegistry::global().group("FreeAnim");
+  fa.add("neck_imu_pitch", params_.faNeckIMUPitch).help("Neck on IMU pitch");
+  fa.add("neck_imu_accel", params_.faNeckIMUAccel).help("Neck on IMU acceleration");
+  fa.add("neck_sp_accel", params_.faNeckSPAccel).help("Neck on acceleration setpoint");
+  fa.add("neck_speed", params_.faNeckSpeed).help("Neck on wheel speed");
+  fa.add("neck_speed_sp", params_.faNeckSpeedSP).help("Neck on wheel speed setpoint");
+  fa.add("head_pitch_spd_sp", params_.faHeadPitchSpeedSP).help("Head pitch on wheel speed setpoint");
+  fa.add("head_roll_turn", params_.faHeadRollTurn).help("Head roll on turn speed");
+  fa.add("head_heading_turn", params_.faHeadHeadingTurn).help("Head heading on turn speed");
+  fa.add("aerial_speed", params_.faAerialSpeedSP).help("Aerial position on wheel speed setpoint");
+  fa.add("head_anneal_time", params_.faHeadAnnealTime).help("Time for the head axes to return to 0 after Head/Move ends, s");
+  fa.add("head_anneal_delay", params_.faHeadAnnealDelay).help("Delay before the head returns to 0 after Head/Move ends, s");
+}
+
+void DODroid::applyParameters() {
   setControlParameters();
   bb::Servos::servos.setOffset(SERVO_NECK, params_.neckOffset);
   bb::Servos::servos.setOffset(SERVO_HEAD_PITCH, params_.headPitchOffset);
@@ -855,164 +896,71 @@ Result DODroid::setParameterValue(const String& name, const String& stringVal) {
   bb::Servos::servos.setRange(SERVO_HEAD_PITCH, 180-params_.headPitchRange, 180+params_.headPitchRange);
   bb::Servos::servos.setRange(SERVO_HEAD_HEADING, 180-params_.headHeadingRange, 180+params_.headHeadingRange);
   bb::Servos::servos.setRange(SERVO_HEAD_ROLL, 180-params_.headRollRange, 180+params_.headRollRange);
-
-  return RES_OK;
 }
 
-Result DODroid::fillAndSendStatePacket() {
-  
-  if(params_.leftRemoteAddress.isZero()) return RES_OK;
+Result DODroid::sendTelemetry() {
+  Telemetry telem{}; // zeroed: fields not set below must not carry stack garbage (estopLatched did)
 
-  Packet packet(PACKET_TYPE_STATE, PACKET_SOURCE_DROID, sequenceNumber());
+  telem.overallStatus = (operationStatus_ == RES_OK && imu_.available()) ? Telemetry::STATUS_OK : Telemetry::STATUS_ERROR;
 
-  // droid overall
-  if(operationStatus_ == RES_OK) packet.payload.state.droidStatus = StatePacket::STATUS_OK;
-  else packet.payload.state.droidStatus = StatePacket::STATUS_ERROR;
-
-  // battery
   if(DOBattStatus::batt.available() == false) {
-    packet.payload.state.battStatus = StatePacket::STATUS_ERROR;
-    packet.payload.state.battVoltage = 0;
+    telem.batteryStatus = Telemetry::STATUS_ERROR;
+    telem.batteryVoltage = 0;
   } else {
-    if(DOBattStatus::batt.voltage() < 3.0) packet.payload.state.battStatus = StatePacket::STATUS_DEGRADED;
-    else packet.payload.state.battStatus = StatePacket::STATUS_OK;
-    
-    float v = (DOBattStatus::batt.voltage() - 3.0f)*10;
-    v = constrain(v, 0.0, 255.0);
-    packet.payload.state.battVoltage = (unsigned int)rintf(v);
-    
-    float c = DOBattStatus::batt.current() / 100.0f;
-    c = constrain(c, 0.0, 63.0);
-    packet.payload.state.battCurrent = (unsigned int)ceilf(c);
+    if(battWatch_.locked()) telem.batteryStatus = Telemetry::STATUS_ERROR;
+    else if(DOBattStatus::batt.voltage() < 3.0 || battWatch_.warning()) telem.batteryStatus = Telemetry::STATUS_DEGRADED;
+    else telem.batteryStatus = Telemetry::STATUS_OK;
+
+    telem.batteryVoltage = DOBattStatus::batt.voltage();
+    telem.batteryCurrent = DOBattStatus::batt.current();
   }
 
-  // motors
   if(leftMotorStatus_ == MOTOR_OK && rightMotorStatus_ == MOTOR_OK) {
-    packet.payload.state.driveStatus = StatePacket::STATUS_OK;
+    telem.driveStatus = Telemetry::STATUS_OK;
   } else {
-    packet.payload.state.driveStatus = StatePacket::STATUS_ERROR;
+    telem.driveStatus = Telemetry::STATUS_ERROR;
   }
 
-  // servos
   if(!Servos::servos.isStarted()) {
-    packet.payload.state.servoStatus = StatePacket::STATUS_ERROR;
+    telem.servoStatus = Telemetry::STATUS_ERROR;
   } else if(Servos::servos.hasServoWithID(SERVO_NECK)) {
     if(Servos::servos.hasServoWithID(SERVO_HEAD_HEADING) &&
        Servos::servos.hasServoWithID(SERVO_HEAD_PITCH) &&
        Servos::servos.hasServoWithID(SERVO_HEAD_ROLL)) {
-      packet.payload.state.servoStatus = StatePacket::STATUS_OK;
+      telem.servoStatus = Telemetry::STATUS_OK;
     } else {
-      packet.payload.state.servoStatus = StatePacket::STATUS_DEGRADED;
+      telem.servoStatus = Telemetry::STATUS_DEGRADED;
     }
   }
 
   // drive mode
   switch(driveMode_) {
   case DRIVE_VEL:
-    packet.payload.state.driveMode = StatePacket::DRIVE_VEL;
+    telem.driveMode = Telemetry::DRIVE_VEL;
     break;
   case DRIVE_AUTO_POS:
-    packet.payload.state.driveMode = StatePacket::DRIVE_AUTO_POS;
+    telem.driveMode = Telemetry::DRIVE_AUTO_POS;
     break;
   case DRIVE_POS:
-    packet.payload.state.driveMode = StatePacket::DRIVE_POS;
+    telem.driveMode = Telemetry::DRIVE_POS;
     break;
   case DRIVE_OFF:
   default:
-    packet.payload.state.driveMode = StatePacket::DRIVE_OFF;
+    telem.driveMode = Telemetry::DRIVE_OFF;
     break;
   }
 
-  // IMU
-  float pitch, roll, heading;
   if(imu_.available()) {
-    imu_.getFilteredPRH(pitch, roll, heading);
-    packet.payload.state.pitch = rint((pitch*1024.0f)/360.0f);
-    packet.payload.state.roll = rint((roll*1024)/360.0f);
-    packet.payload.state.heading = rint((heading*1024.0f)/360.0f);
+    imu_.getFilteredPRH(telem.imuPitch, telem.imuRoll, telem.imuHeading);
   } else {
-    LOG(LOG_ERROR, "IMU not available\n");
+    telem.imuPitch = telem.imuRoll = telem.imuHeading = 0;
   }
 
-  // Speed in mm/s
-  packet.payload.state.speed = (leftEncoder_.present() + rightEncoder_.present())/2;
+  // Speed in m/s
+  telem.speed = ((leftEncoder_.present() + rightEncoder_.present())/2) / 1000;
 
-  if(params_.leftRemoteAddress.isZero()) return RES_OK;
-
-  XBee::xbee.sendTo(params_.leftRemoteAddress, packet, false);
-  return RES_OK;
-
-  LargeStatePacket p;
-  memset(&p, 0, sizeof(LargeStatePacket));
-
-  if((Runloop::runloop.getSequenceNumber() % 5) != 0) return RES_OK;
-
-  p.timestamp = Runloop::runloop.millisSinceStart() / 1000.0;
-  p.droidType = DroidType::DROID_DO;
-
-  strncpy(p.droidName, DROID_NAME, sizeof(p.droidName));
-
-  float err, errI, errD, control;
-
-  if(leftMotorStatus_ == MOTOR_OK && rightMotorStatus_ == MOTOR_OK) {
-    p.drive[0].errorState = ERROR_OK;   
-    //p.drive[0].controlMode = (driveMode_ != DRIVE_OFF) ? bb::StatePacket::CONTROL_RC : bb::StatePacket::CONTROL_OFF;
-
-    p.drive[0].presentPWM = balanceController_.present();
-    p.drive[0].presentPos = leftEncoder_.presentPosition();
-    p.drive[0].presentSpeed = leftEncoder_.presentSpeed();
-    balanceController_.getControlState(err, errI, errD, control);
-    p.drive[0].goal = balanceController_.goal();
-
-    p.drive[0].err = err;
-    p.drive[0].errI = errI;
-    p.drive[0].errD = errD;
-    p.drive[0].control = control;
-  }
-
-  if(leftMotorStatus_ == MOTOR_OK) {
-    p.drive[1].errorState = ERROR_OK;
-    // p.drive[1].controlMode = (driveMode_ != DRIVE_OFF) ? bb::StatePacket::CONTROL_RC : bb::StatePacket::CONTROL_OFF;
-    p.drive[1].presentPWM = leftMotor_.present();
-    p.drive[1].presentPos = leftEncoder_.presentPosition();
-    p.drive[1].presentSpeed = leftEncoder_.presentSpeed();
-    lSpeedController_.getControlState(err, errI, errD, control);
-    p.drive[1].goal = lSpeedController_.goal();
-    p.drive[1].err = err;
-    p.drive[1].errI = errI;
-    p.drive[1].errD = errD;
-    p.drive[1].control = control;
-  } else {
-    p.drive[1].errorState = ERROR_NOT_PRESENT;
-  }
-
-  if(rightMotorStatus_ == MOTOR_OK) {
-    p.drive[2].errorState = ERROR_OK;
-    //p.drive[2].controlMode = (driveMode_ != DRIVE_OFF) ? bb::StatePacket::CONTROL_RC : bb::StatePacket::CONTROL_OFF;
-    p.drive[2].presentPWM = rightMotor_.present();
-    p.drive[2].presentPos = rightEncoder_.presentPosition();
-    p.drive[2].presentSpeed = rightEncoder_.presentSpeed();
-    rSpeedController_.getControlState(err, errI, errD, control);
-    p.drive[2].goal = rSpeedController_.goal();
-    p.drive[2].err = err;
-    p.drive[2].errI = errI;
-    p.drive[2].errD = errD;
-    p.drive[2].control = control;
-  } else {
-     p.drive[2].errorState = ERROR_NOT_PRESENT;
-  }
-
-  p.imu[0] = imu_.getIMUState();
-  p.imu[1].errorState = ERROR_NOT_PRESENT;
-  p.imu[2].errorState = ERROR_NOT_PRESENT;
-
-  p.battery[0] = DOBattStatus::batt.getBatteryState();
-  p.battery[1].errorState = ERROR_NOT_PRESENT;
-  p.battery[2].errorState = ERROR_NOT_PRESENT;
-
-  //WifiServer::server.broadcastUDPPacket((const uint8_t*)&p, sizeof(p));
-
-  return RES_OK;
+  if(protocol_.sendTelemetry(telem) == true) return RES_OK;
+  return RES_SUBSYS_COMM_ERROR;
 }
 
 bool DODroid::setAerials(uint8_t a1, uint8_t a2, uint8_t a3, bool update) {
@@ -1077,9 +1025,20 @@ bool DODroid::getAerials(uint8_t& a1, uint8_t& a2, uint8_t& a3) {
   return true;
 }
 
+// show() blocks all interrupts for 90 us, long enough to lose a byte from the XBee (one every 43 us at 230400 bps) and with
+// it a packet. So only when something changed, not in every cycle.
+void DODroid::showPixels() {
+  bool changed = false;
+  for(int i=0; i<3; i++) {
+    uint32_t c = statusPixels_.getPixelColor(i);
+    if(c != shownPixels_[i]) { shownPixels_[i] = c; changed = true; }
+  }
+  if(changed) statusPixels_.show();
+}
+
 Result DODroid::setLED(WhichLED which, uint8_t r, uint8_t g, uint8_t b, bool autoshow) {
   statusPixels_.setPixelColor(int(which), r, g, b);
-  if(autoshow)   statusPixels_.show();
+  if(autoshow) showPixels();
   return RES_OK;
 }
 

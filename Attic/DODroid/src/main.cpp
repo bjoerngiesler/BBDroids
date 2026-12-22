@@ -1,6 +1,5 @@
 #include <Arduino.h>
 #include <LibBB.h>
-#include <LibBBRemotes.h>
 #include <Wire.h>
 
 #include "DODroid.h"
@@ -35,17 +34,24 @@ void SERCOM3_Handler() {
 }
 
 void initializeSubsystems() {
+  ConfigStorage::storage.initialize();
   Runloop::runloop.initialize();
   //WifiServer::server.initialize(WIFI_SSID, WIFI_WPA_KEY, WIFI_AP_MODE, DEFAULT_UDP_PORT, DEFAULT_TCP_PORT);
   //WifiServer::server.setOTANameAndPassword("D-O", "OTA");
+  XBee::xbee.initialize(DEFAULT_CHAN, DEFAULT_PAN, 230400, serialTXSerial);
+  XBee::xbee.setDebugFlags((XBee::DebugFlags)(XBee::DEBUG_PROTOCOL|XBee::DEBUG_XBEE_COMM));
+  XBee::xbee.setName(DROID_NAME);
   Servos::servos.initialize();
   Servos::servos.setRequiredIds(std::vector<uint8_t>{SERVO_NECK}); // Rest of the head servos may be disconnected
   Servos::servos.setTorqueOffOnStop(false); // because this can crash the head
-  DODroid::droid.initialize(serialTXSerial);
+  DODroid::droid.initialize();
 }
 
 void startSubsystems() {
   //WifiServer::server.start();
+  XBee::xbee.addPacketReceiver(&DODroid::droid);
+  XBee::xbee.start(Console::console.serialStream());
+  XBee::xbee.setAPIMode(true);
   Console::console.printfBroadcast("Starting servos\n");
   Servos::servos.start(Console::console.serialStream());
   Console::console.printfBroadcast("Starting droid\n");
@@ -55,12 +61,11 @@ void startSubsystems() {
 }
 
 void setup() {
-  bb::crash::begin();
   Serial.begin(2000000);
   Serial.println("Starting up...");
 
   Wire.begin();
-  Wire.setClock(I2C_CLOCK);
+  Wire.setClock(1000000UL);
 
   setupBoardComm();
 
@@ -74,7 +79,6 @@ void setup() {
 
   Console::console.printfBroadcast("D-O\n");
   Console::console.printfBroadcast("Firmware version 0.0\n");
-  bb::crash::report();
   Console::console.printfBroadcast("(c) 2023 Björn Giesler\n");
   Console::console.printfBroadcast("======================\n");
 

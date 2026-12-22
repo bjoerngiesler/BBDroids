@@ -2,7 +2,7 @@
 change from the IMU ('imu', 'imu+bias') or from the wheels ('wheels', 'wheels+scale').
 
 The wheels' heading change is WHEEL_RADIUS * (right turn - left turn) / track width, counter-clockwise
-positive (REP-103). Both encoders count positive forward: NewDODroid's self test drives each motor forward and
+positive (REP-103). Both encoders count positive forward: DODroid's self test drives each motor forward and
 requires the encoder's distance to be positive (DODroidSelftest.cpp, singleMotorTest(), else "encoder
 reversed"); the odometry and drive controller take their average as the forward speed (DODroidTelemetry.cpp,
 DODriveController.cpp: left = vel + rot, right = vel - rot); drive.wheelL_ang / wheelR_ang come from the same

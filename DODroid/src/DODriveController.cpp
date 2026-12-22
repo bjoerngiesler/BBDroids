@@ -12,6 +12,12 @@ DOVelControlOutput::DOVelControlOutput(bb::ControlOutput& left, bb::ControlOutpu
     lastCycleUS_ = micros();
 }
 
+void DOVelControlOutput::reset() {
+  goalVel_ = curVel_ = goalRot_ = curRot_ = 0;
+  lastCycleUS_ = micros();
+  if(heading_ != nullptr) heading_->reset();
+}
+
 bb::Result DOVelControlOutput::set(float value) {
   bb::Result resLeft, resRight;
   unsigned long us = micros();
@@ -39,8 +45,11 @@ bb::Result DOVelControlOutput::set(float value) {
     if(curRot_ < goalRot_) curRot_ = goalRot_;
   }
 
-  float leftGoal = curVel_ + curRot_ - value;
-  float rightGoal = curVel_ - curRot_ - value;
+  float rot = curRot_;
+  if(heading_ != nullptr) rot = heading_->control(curVel_, curRot_, dt);
+
+  float leftGoal = curVel_ + rot - value;
+  float rightGoal = curVel_ - rot - value;
   if(!EPSILON(maxSpeed_)) {
     leftGoal = constrain(leftGoal, -maxSpeed_, maxSpeed_);
     rightGoal = constrain(rightGoal, -maxSpeed_, maxSpeed_);

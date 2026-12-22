@@ -4,7 +4,7 @@
 //   X-Timestamp:  when the image was taken, on this board's clock (s since boot) -- always
 //   X-Droid-Time: the same moment on the droid's clock (ms, = the droid's millis()) -- only while synchronised
 //
-// Clock synchronisation: the droid (NewDODroid) writes its time since boot to this board over I2C ten times a
+// Clock synchronisation: the droid (DODroid) writes its time since boot to this board over I2C ten times a
 // second (address HEADCAM_I2C_ADDR, 9 bytes: 'T', microseconds as uint64 little-endian; /1000 = its millis()). Each message is stamped with esp_timer on
 // arrival; the smallest (arrival - droid time) over the last few seconds is the clock offset plus the shortest
 // delivery delay, a constant of well under a millisecond. Without messages (an older droid firmware, no I2C

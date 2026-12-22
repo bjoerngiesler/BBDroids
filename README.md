@@ -10,14 +10,13 @@ You will find code of varying maturity here. Please refer to the following table
 
 | Code       | Maturity | Star Wars Droid | Comments |
 |------------|----------|-----------------|----------|
-| DODroid    | High     | D-O             | Used by a couple dozen builders around the globe. Well tested, but outdated. BOM and hardware available. |
-| NewDODroid | High     | D-O             | Used only by myself, but since >1 year. Well tested and up to date. BOM and hardware available.      |
+| DODroid    | High     | D-O             | The D-O firmware (called NewDODroid for a while). Well tested and up to date. BOM and hardware available. Documentation in [DODroid/doc](DODroid/doc/README.md). |
 | MouseDroid | High     | MSE-6           | This is a very simple droid: Throttle, steering, sound. Well tested and up to date. BOM available. |
 | BB8Droid   | Low      | BB-8            | Current work in progress. Probably useless for others because at the moment specialized to our own drive system, which isn't for sale. |
 | BoxDroid   | Concept  | (none)          | A cube that tumbles on flywheels and brakes (the Cubli principle): concept, MuJoCo studies, a simulation in Simulator. No hardware or firmware yet. |
 | K2Droid    | Low      | K-2              | Scratch pad for ideas for a K-2 bust.                                                                                                  |
 | Simulator  | Medium   | n/a             | [Monaco Simulator](Simulator/README.md): D-O, BB-8 and BoxDroid simulated, with their firmware's control loops; remotes and Monaco Deck pair with them like with the real droids. Builds against [BBRemotes](https://github.com/bjoerngiesler/BBRemotes). Packages: Actions, Simulator run, Artifacts. |
-| Remote     | High     | n/a   | Old but working code for the Monaco remotes. Superseded by http://github.com/bjoerngiesler/BBRemotes.                                  |
+| Attic      | n/a      | n/a             | Retired code: the old D-O firmware `DODroid` (superseded by the current [DODroid](DODroid/README.md), see [Converting from the old DODroid firmware](DODroid/doc/converting-from-old-dodroid.md)) and the old remote firmware `Remote` (superseded by [BBRemotes](https://github.com/bjoerngiesler/BBRemotes)). |
 
 *Work on BB-8 is on hold until D-O software is finished, at which point the improvements will be ported over.*
 

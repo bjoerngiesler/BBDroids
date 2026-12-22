@@ -158,7 +158,7 @@
     cogAboveAxle() { const p = this.p; const m = p.mw + p.mc + p.mHead;
       return (-p.mc * p.lc * Math.cos(this.q[1]) + p.headMoment * Math.cos(this.q[2])) / m; }
 
-    // mode the drive switches to when enabled, as in NewDODroid: the primary drive button always switches OFF -> VEL
+    // mode the drive switches to when enabled, as in DODroid: the primary drive button always switches OFF -> VEL
     // (auto position then follows via the 500 ms idle rule), the secondary drive button switches to POS.
     // (The older DODroid switched straight to AUTO_POS when auto_pos_control was set.)
     wantedMode() { return this.p.driveMode === 'pos' ? POS : VEL; }

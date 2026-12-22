@@ -13,7 +13,7 @@
 #define HEADCAM_AP_PASSWORD   "headcam-do"      // at least 8 characters (WPA2)
 
 // I2C slave on the droid's bus, for the clock synchronisation (see main.cpp). XIAO pins D4 = GPIO5 (SDA) and
-// D5 = GPIO6 (SCL); the bus runs at 1 MHz (NewDODroid main.cpp), like the head board at 0x17.
+// D5 = GPIO6 (SCL); the bus runs at 1 MHz (DODroid main.cpp), like the head board at 0x17.
 #define HEADCAM_I2C_ADDR      0x18
 #define HEADCAM_I2C_SDA       5
 #define HEADCAM_I2C_SCL       6
