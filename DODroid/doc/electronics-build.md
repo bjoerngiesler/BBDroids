@@ -1,5 +1,15 @@
 # D-Ov2Evo: building the power and main boards
 
+D-O's electronics are two boards: the **main board** carries the Arduino MKR WiFi 1010, the Dynamixel shield, the
+XBee, the DFPlayer and the motor connectors; the **power board** distributes the battery power, holds the fuse and
+the IMU. How everything is wired is in the [Electronics reference](electronics-reference.md).
+
+<center>
+<img src="../../Documentation/D-O/DroidBoards.jpeg" width="350" />
+</center>
+
+Main board (top) and power board (bottom), before soldering.
+
 ## Preface
 * **NEVER** work on your droid's electronics while it is switched on or the batteries (or shore power) are plugged in.
 * **ALWAYS** check everything conceivable for polarity and shorts.

@@ -34,7 +34,7 @@ You will find code of varying maturity here. Please refer to the following table
 If you have just received your D-Ov2Evo electronics kit, these pages will help you get started.
 
 * [Software: install tools, build, upload](DODroid/doc/building-and-flashing.md)
-* [Remotes: build howto](https://github.com/bjoerngiesler/BBDroids/wiki/11-Remotes:-Building-the-Hardware) (still on the old Wiki, moving to [BBRemotes](https://github.com/bjoerngiesler/BBRemotes) soon)
+* [Remotes: build howto](Documentation/Remotes/building-the-remotes.md)
 * [D-Ov2Evo droid: electronics build howto](DODroid/doc/electronics-build.md)
 * [D-Ov2Evo droid: print files and hardware build](DODroid/doc/overview.md#print-files)
 * [All D-Ov2Evo documentation](DODroid/README.md#documentation)

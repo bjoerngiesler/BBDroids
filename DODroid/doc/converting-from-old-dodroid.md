@@ -102,30 +102,40 @@ store
 
 ## Old and new parameter names
 
-| Old | New |
-|---|---|
-| `neck_range`, `neck_offset` | `Servos → neck_range`, `neck_offset` |
-| `head_roll_range`, `head_roll_offset` | `Servos → roll_range`, `roll_offset` |
-| `head_pitch_range`, `head_pitch_offset` | `Servos → pitch_range`, `pitch_offset` |
-| `head_heading_range`, `head_heading_offset` | `Servos → heading_range`, `heading_offset` |
-| `mot_deadband` | `Drive → deadband` |
-| `wheel_kp`, `wheel_ki`, `wheel_kd` | `Drive → wheel_kp`, `wheel_ki`, `wheel_kd` |
-| `accel`, `max_speed` | `Drive → accel`, `max_speed` |
-| `speed_axis_gain`, `rot_axis_gain` | `Drive → speed_axis_gain`, `rot_axis_gain` |
-| (new) | `Drive → heading_kp`, `heading_kd` |
-| `bal_kp`, `bal_ki`, `bal_kd` | `Balance → kp`, `ki`, `kd` |
-| `lean_head_to_body` | `Balance → lean_head_to_body` |
-| `auto_pos_control` | `Position → auto_control` |
-| `auto_pos_kp`, `auto_pos_ki`, `auto_pos_kd` | `Position → auto_kp`, `auto_ki`, `auto_kd` |
-| `pos_kp`, `pos_ki`, `pos_kd` | `Position → kp`, `ki`, `kd` |
-| `aerial_offset`, `aerial_anim` | `Aerials → offset`, `anim` |
-| `fa_neck_imu_pitch`, `fa_neck_imu_accel`, `fa_neck_sp_accel` | `FreeAnim → neck_imu_pitch`, `neck_imu_accel`, `neck_sp_accel` |
-| `fa_neck_speed`, `fa_neck_speed_sp` | `FreeAnim → neck_speed`, `neck_speed_sp` |
-| `fa_head_pitch_speed_sp` | `FreeAnim → head_pitch_spd_sp` |
-| `fa_head_roll_turn`, `fa_head_heading_turn` | `FreeAnim → head_roll_turn`, `head_heading_turn` |
-| `fa_aerial_speed` | `FreeAnim → aerial_speed` |
-| `fa_head_anneal_time` | `FreeAnim → head_anneal_time` |
-| (new) | `FreeAnim → head_anneal_delay` |
+The old firmware had one flat list of parameters, with prefixes such as `bal_` or `fa_` to tell them apart. The new
+firmware sorts them into **groups** instead: `Servos`, `Drive`, `Balance`, `Position`, `Aerials` and `FreeAnim`. A
+parameter is named by its group and its name, so the prefixes are gone: `bal_kp` is now `kp` in the group
+`Balance`, written `Balance → kp` in these pages.
+
+The groups show up everywhere:
+- **On the left remote**, the droid's menu > Parameters... lists the groups first; pick one to see its parameters.
+- **In Monaco Deck**, the parameters are shown by group.
+- **On the console**, `params` lists them by group, and `param` takes the group first: `param Balance kp 22`. Group and name are case-sensitive.
+
+| Old name | Group | New name |
+|---|---|---|
+| `neck_range`, `neck_offset` | `Servos` | `neck_range`, `neck_offset` |
+| `head_roll_range`, `head_roll_offset` | `Servos` | `roll_range`, `roll_offset` |
+| `head_pitch_range`, `head_pitch_offset` | `Servos` | `pitch_range`, `pitch_offset` |
+| `head_heading_range`, `head_heading_offset` | `Servos` | `heading_range`, `heading_offset` |
+| `mot_deadband` | `Drive` | `deadband` |
+| `wheel_kp`, `wheel_ki`, `wheel_kd` | `Drive` | `wheel_kp`, `wheel_ki`, `wheel_kd` |
+| `accel`, `max_speed` | `Drive` | `accel`, `max_speed` |
+| `speed_axis_gain`, `rot_axis_gain` | `Drive` | `speed_axis_gain`, `rot_axis_gain` |
+| (new) | `Drive` | `heading_kp`, `heading_kd` |
+| `bal_kp`, `bal_ki`, `bal_kd` | `Balance` | `kp`, `ki`, `kd` |
+| `lean_head_to_body` | `Balance` | `lean_head_to_body` |
+| `auto_pos_control` | `Position` | `auto_control` |
+| `auto_pos_kp`, `auto_pos_ki`, `auto_pos_kd` | `Position` | `auto_kp`, `auto_ki`, `auto_kd` |
+| `pos_kp`, `pos_ki`, `pos_kd` | `Position` | `kp`, `ki`, `kd` |
+| `aerial_offset`, `aerial_anim` | `Aerials` | `offset`, `anim` |
+| `fa_neck_imu_pitch`, `fa_neck_imu_accel`, `fa_neck_sp_accel` | `FreeAnim` | `neck_imu_pitch`, `neck_imu_accel`, `neck_sp_accel` |
+| `fa_neck_speed`, `fa_neck_speed_sp` | `FreeAnim` | `neck_speed`, `neck_speed_sp` |
+| `fa_head_pitch_speed_sp` | `FreeAnim` | `head_pitch_spd_sp` |
+| `fa_head_roll_turn`, `fa_head_heading_turn` | `FreeAnim` | `head_roll_turn`, `head_heading_turn` |
+| `fa_aerial_speed` | `FreeAnim` | `aerial_speed` |
+| `fa_head_anneal_time` | `FreeAnim` | `head_anneal_time` |
+| (new) | `FreeAnim` | `head_anneal_delay` |
 
 What each one does is in [Parameters](parameters.md).
 

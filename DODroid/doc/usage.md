@@ -63,6 +63,25 @@ A click on the secondary remote's stick switches position mode on from any mode,
 - **Battery too low** (below).
 - **IMU lost:** D-O can't balance without it, so the drive switches off and can't be switched on again until the IMU answers.
 
+### All mode switches at a glance
+
+```mermaid
+stateDiagram-v2
+    [*] --> Off
+    Off --> Velocity: primary stick click
+    Velocity --> Off: primary stick click
+    Velocity --> AutoPosition: stick centered for 0.5 s
+    AutoPosition --> Velocity: stick moved
+    AutoPosition --> Off: primary stick click
+    Off --> Position: secondary stick click
+    Velocity --> Position: secondary stick click
+    AutoPosition --> Position: secondary stick click
+    Position --> Off: either stick click
+    Velocity --> Off: link lost, E-stop, battery
+    AutoPosition --> Off: link lost, E-stop, battery
+    Position --> Off: link lost, E-stop, battery
+```
+
 **Every mode switch resets all controllers:** the wheel goals go to zero, the balance goal back to the pitch at rest,
 and the position controllers take the present position as their goal.
 

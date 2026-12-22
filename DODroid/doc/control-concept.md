@@ -34,6 +34,14 @@ stop.
   wheel speed PIDs (input: encoder speed) --> motor PWM
 ```
 
+The same as a drawing:
+
+![D-O drive control](../../Documentation/D-O/D-O%20Drive%20Control.png)
+
+The drawing doesn't show heading hold yet: it sits in the turn rate path, between the remote and the mix.
+`DOVelControlOutput`, `DOPosControlInput` and `DOPosControlOutput` are the classes in
+[DODriveController.h](../include/DODriveController.h) that do the adding and switching.
+
 The control loop runs at about 100 Hz and alternates between drive and head, so each of them runs at about 50 Hz.
 
 ### Level 0: wheel speed
