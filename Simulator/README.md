@@ -122,7 +122,7 @@ BoxDroid can't be done in planes: it tumbles, lands, slides and balances on corn
 - **Actuators:** motors torque-limited down to zero at their no-load speed; brakes as friction clutches up to their torque, with optional pressure lag and dead time.
 - **Controller (1 kHz):** the MuJoCo study's tumble, twist, corner balance and waddle controllers.
 
-Checked against the MuJoCo study ([`BoxDroid/sim`](../BoxDroid/sim), [`docs/simulation-results.md`](../BoxDroid/docs/simulation-results.md)) by `build/boxsim_check -v`:
+Checked against the MuJoCo study ([`BoxDroid/sim`](../BoxDroid/sim), [`doc/simulation-results.md`](../BoxDroid/doc/simulation-results.md)) by `build/boxsim_check -v`:
 
 | | BoxSim | MuJoCo |
 |---|---|---|

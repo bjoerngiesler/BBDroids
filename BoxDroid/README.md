@@ -13,7 +13,7 @@ Status: **concept + simulation**. No hardware yet, firmware not started.
 BoxDroid/
 ├── README.md               this file
 ├── CLAUDE.md               context and task list for Claude Code
-├── docs/
+├── doc/
 │   ├── design-notes.md     concept, mechanics, actuation, decisions
 │   └── simulation-results.md   numbers from the MuJoCo studies
 ├── sim/                    MuJoCo simulation (Python)

@@ -37,7 +37,7 @@ name.
 
 ## 2. Get the software
 
-- **BBDroids:** if you have it already, pull the newest version (see [When the software has changed](https://github.com/bjoerngiesler/BBDroids/wiki/01-General:-Building-and-installing-the-software#when-the-software-has-changed)). Otherwise clone it as described in [Building and installing the software](https://github.com/bjoerngiesler/BBDroids/wiki/01-General:-Building-and-installing-the-software).
+- **BBDroids:** if you have it already, pull the newest version (see [When the software has changed](building-and-flashing.md#when-the-software-has-changed)). Otherwise clone it as described in [Building and flashing](building-and-flashing.md).
 - **BBRemotes:** clone [BBRemotes](https://github.com/bjoerngiesler/BBRemotes) the same way, into its own folder next to BBDroids.
 
 ## 3. Choose a password
@@ -49,7 +49,7 @@ at a convention. It doesn't have to be strong, but don't reuse a password you us
 
 1. In VS Code, open the folder `apps/MonacoRemotes` inside BBRemotes.
 2. Optional, but it saves a step: create a file `bbr_password.txt` in that folder, next to `platformio.ini`, with the password on the first line. Both remotes then start with it.
-3. Upload the firmware to both remotes, one after the other. Both get the same firmware; each one finds out by itself whether it is the left or the right one. The [Building and installing guide](https://github.com/bjoerngiesler/BBDroids/wiki/01-General:-Building-and-installing-the-software#build-and-upload-the-remote-software) shows how, including the button dance for older ESP32 boards.
+3. Upload the firmware to both remotes, one after the other. Both get the same firmware; each one finds out by itself whether it is the left or the right one. [Building and flashing](building-and-flashing.md#build-and-upload-the-remote-firmware) shows how, including the button dance for older ESP32 boards.
 
 The left remote's display keeps its firmware: it comes pre-flashed and doesn't need an update.
 

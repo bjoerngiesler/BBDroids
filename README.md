@@ -1,6 +1,6 @@
 # BBDroids
 
-Code for BBDroids, the Bavarian Droid Builders' Droid Control System, currently for BB-8 and D-O. You can call this an "operating system" if you like. Please refer to [the Wiki](https://github.com/bjoerngiesler/BB8/wiki) for reference and documentation.
+Code for BBDroids, the Bavarian Droid Builders' Droid Control System, currently for BB-8 and D-O. You can call this an "operating system" if you like. Each droid has its own folder with a README and its documentation; see the table below.
 
 Hardware concept, layout and realization by Felix Beyer, software concept and realization by Björn Giesler.
 
@@ -10,13 +10,13 @@ You will find code of varying maturity here. Please refer to the following table
 
 | Code       | Maturity | Star Wars Droid | Comments |
 |------------|----------|-----------------|----------|
-| DODroid    | High     | D-O             | The D-O firmware (called NewDODroid for a while). Well tested and up to date. BOM and hardware available. Documentation in [DODroid/doc](DODroid/doc/README.md). |
-| MouseDroid | High     | MSE-6           | This is a very simple droid: Throttle, steering, sound. Well tested and up to date. BOM available. |
-| BB8Droid   | Low      | BB-8            | Current work in progress. Probably useless for others because at the moment specialized to our own drive system, which isn't for sale. |
-| BoxDroid   | Concept  | (none)          | A cube that tumbles on flywheels and brakes (the Cubli principle): concept, MuJoCo studies, a simulation in Simulator. No hardware or firmware yet. |
-| K2Droid    | Low      | K-2              | Scratch pad for ideas for a K-2 bust.                                                                                                  |
-| Simulator  | Medium   | n/a             | [Monaco Simulator](Simulator/README.md): D-O, BB-8 and BoxDroid simulated, with their firmware's control loops; remotes and Monaco Deck pair with them like with the real droids. Builds against [BBRemotes](https://github.com/bjoerngiesler/BBRemotes). Packages: Actions, Simulator run, Artifacts. |
-| Attic      | n/a      | n/a             | Retired code: the old D-O firmware `DODroid` (superseded by the current [DODroid](DODroid/README.md), see [Converting from the old DODroid firmware](DODroid/doc/converting-from-old-dodroid.md)) and the old remote firmware `Remote` (superseded by [BBRemotes](https://github.com/bjoerngiesler/BBRemotes)). |
+| [DODroid](DODroid/README.md) | High | D-O | The D-O firmware (called NewDODroid for a while). Well tested and up to date. BOM and hardware available. [Documentation](DODroid/README.md#documentation). |
+| [MouseDroid](MouseDroid/README.md) | High | MSE-6 | This is a very simple droid: Throttle, steering, sound. Well tested and up to date. BOM available. |
+| [BB8Droid](BB8Droid/README.md) | Low | BB-8 | Current work in progress. Probably useless for others because at the moment specialized to our own drive system, which isn't for sale. |
+| [BoxDroid](BoxDroid/README.md) | Concept | (none) | A cube that tumbles on flywheels and brakes (the Cubli principle): concept, MuJoCo studies, a simulation in Simulator. No hardware or firmware yet. |
+| [K2Droid](K2Droid/README.md) | Low | K-2SO | Scratch pad for ideas for a K-2SO bust. |
+| [Simulator](Simulator/README.md) | Medium | n/a | Monaco Simulator: D-O, BB-8 and BoxDroid simulated, with their firmware's control loops; remotes and Monaco Deck pair with them like with the real droids. Builds against [BBRemotes](https://github.com/bjoerngiesler/BBRemotes). Packages: Actions, Simulator run, Artifacts. |
+| Attic | n/a | n/a | Retired code: the old D-O firmware [Attic/DODroid](Attic/DODroid/README.md) (superseded by the current [DODroid](DODroid/README.md), see [Converting from the old DODroid firmware](DODroid/doc/converting-from-old-dodroid.md)) and the old remote firmware [Attic/Remote](Attic/Remote/README.md) (superseded by [BBRemotes](https://github.com/bjoerngiesler/BBRemotes)). |
 
 *Work on BB-8 is on hold until D-O software is finished, at which point the improvements will be ported over.*
 
@@ -31,22 +31,21 @@ You will find code of varying maturity here. Please refer to the following table
 
 ## D-Ov2Evo Electronics Kit Info Collection
 
-If you have just received your D-Ov2Evo electonics kit, these pages will help you get started.
+If you have just received your D-Ov2Evo electronics kit, these pages will help you get started.
 
-* [Software: Install tools, build, upload](https://github.com/bjoerngiesler/BBDroids/wiki/01-General:-Building-and-installing-the-software)
-* [Remotes: Build howto](https://github.com/bjoerngiesler/BBDroids/wiki/11-Remotes:-Building-the-Hardware)
-* [D-Ov2Evo droid: Electronics build howto](https://github.com/bjoerngiesler/BBDroids/wiki/21-D%E2%80%90Ov2Evo:-Power-and-Main-PCBs-Build-Instructions)
-* [D-Ov2Evo droid: Hardware build howto](https://github.com/bjoerngiesler/BBDroids/wiki/25-D%E2%80%90Ov2Evo:-Usage)
-
-Please also refer to the documentation collection on the Wiki page: https://github.com/bjoerngiesler/BBDroids/wiki/91-Individual-Droid:-D%E2%80%90Ov2Evo
+* [Software: install tools, build, upload](DODroid/doc/building-and-flashing.md)
+* [Remotes: build howto](https://github.com/bjoerngiesler/BBDroids/wiki/11-Remotes:-Building-the-Hardware) (still on the old Wiki, moving to [BBRemotes](https://github.com/bjoerngiesler/BBRemotes) soon)
+* [D-Ov2Evo droid: electronics build howto](DODroid/doc/electronics-build.md)
+* [D-Ov2Evo droid: print files and hardware build](DODroid/doc/overview.md#print-files)
+* [All D-Ov2Evo documentation](DODroid/README.md#documentation)
 
 ## About
 
 The project started with the plan to build a RC BB-8 replica, and has since evolved to a general-purpose remote control, a slightly less general-purpose droid control board, and a very much general-purpose software system and architecture. It can be used to realize and control almost arbitrary droids, e.g. BB-8, R2-D2, B2EMO, and many others, although this repository currently contains complete applications for only D-O and BB-8.
 
-From an end-user perspective, the most important aspect are the two remotes used to control the droid, now called the Monaco Control System and described here: https://github.com/bjoerngiesler/BBDroids/wiki/11-Monaco-Control-System
+From an end-user perspective, the most important aspect are the two remotes used to control the droid, now called the Monaco Control System and described in [BBRemotes](https://github.com/bjoerngiesler/BBRemotes/blob/main/apps/MonacoRemotes/README.md)
 
-Electronically, the system is built on the basis of Arduinos. Currently, it is using ESP32s in the remotes and a MKR Wifi 1010 in the droid body. Communication between remotes and droid is done via XBee, although the remote hardware also supports ESPnow and the software will soon follow suit.
+Electronically, the system is built on the basis of Arduinos. Currently, it is using ESP32s in the remotes and a MKR Wifi 1010 in the droid body. Communication between remotes and droid is done via XBee or ESP-NOW (D-O and BB-8 use XBee, the Mouse ESP-NOW).
 
 All three components (two remotes and mainboard) offer command line consoles for deep introspection into system health, setting parameters, stopping and restarting subsystems, etc. The consoles can be accessed via serial port (directly accessible on the remotes) or alternatively via a TCP connection. For this purpose all three components can join infrastructure networks or (default) open their own individual access points, which are identifiable via MAC addresses so they will not clash even in crowded convention situations.
 

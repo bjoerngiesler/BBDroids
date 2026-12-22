@@ -1,10 +1,33 @@
 # DODroid: Arduino Software for D-O
 
-This is the firmware for a self-balancing D-O, the droid from the Lucasfilm Star Wars movie *The Rise of Skywalker*. It replaces the old D-O firmware, now in [Attic/DODroid](../Attic/DODroid); to switch, see [Converting from the old DODroid firmware](doc/converting-from-old-dodroid.md). (For a while this firmware was called NewDODroid.) The full documentation (building, usage, tuning, FAQ) is in [doc/](doc/README.md).
+This is the firmware for a self-balancing D-O, the droid from the Lucasfilm Star Wars movie *The Rise of Skywalker*. It replaces the old D-O firmware, now in [Attic/DODroid](../Attic/DODroid); to switch, see [Converting from the old DODroid firmware](doc/converting-from-old-dodroid.md). (For a while this firmware was called NewDODroid.)
 
 D-O stands on one wheel. Its body hangs below the axle, weighted like a roly-poly toy, so it stays upright even with the motors off. The firmware's cascade of PID controllers keeps the body's pitch steady while it drives. It drives with remote input or holds its position by itself, and it animates the neck, head and aerials from the droid's motion. You control it with [BBRemotes](https://github.com/bjoerngiesler/BBRemotes) remotes, which pair with it and can change its parameters live, as can Monaco Deck.
 
 This software was written in 2023 and later by Björn Giesler <bjoern@giesler.de>. It is licensed under the Apache 2.0 license.
+
+## Documentation
+
+**Coming from the old D-O firmware?** Start with [Converting from the old DODroid firmware](doc/converting-from-old-dodroid.md).
+
+Building:
+- [Overview](doc/overview.md): what D-Ov2Evo is, print files, parts list, build decisions (aerials, head counterweight, materials), battery safety
+- [Building the power and main boards](doc/electronics-build.md), with the first software test
+- [Building and flashing the software](doc/building-and-flashing.md): tools, droid, head board and remote firmware, updates
+- [Servo setup](doc/servo-setup.md): IDs and speed for the Dynamixels
+- [Electronics reference](doc/electronics-reference.md): wiring, pins, cable colors
+- [Sounds](doc/sounds.md): SD card contents
+
+Running:
+- [Usage](doc/usage.md): remote mapping, drive modes, E-stop, low battery, self-test, LEDs, console
+- [Caveats and FAQ](doc/faq.md): **read this before you operate your droid**
+
+Tuning:
+- [Parameters and tuning](doc/parameters.md): every parameter, the free animation, tuning the controllers
+- [Control concept](doc/control-concept.md): how the controllers work together
+- [Calibrating the drive motors](doc/motor-calibration.md)
+
+Remotes: the [Monaco Remotes guide](https://github.com/bjoerngiesler/BBRemotes/blob/main/apps/MonacoRemotes/README.md) (controls, menus, pairing).
 
 ## Hardware
 
@@ -33,7 +56,7 @@ The pins, servo IDs, wheel geometry and voltage limits are in [include/DOConfig.
 
 ## Building and flashing
 
-You don't need the command line for this. Follow the wiki's step-by-step guide, [Building and installing the software](https://github.com/bjoerngiesler/BBDroids/wiki/01-General:-Building-and-installing-the-software): it shows how to install VS Code and PlatformIO, download the code, and build and upload it with a few clicks.
+You don't need the command line for this. [Building and flashing](doc/building-and-flashing.md) shows step by step how to install VS Code and PlatformIO, download the code, and build and upload it with a few clicks.
 
 In short:
 1. **Open the `DODroid` folder** in VS Code (File → Open Folder).

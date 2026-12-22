@@ -89,7 +89,7 @@ you know a better one. The [README](../README.md#hardware) lists the parts the f
 
 - The `Instructions.md` files in the print file folders: what to print, how, and the hardware for each step.
 - The [video series](https://www.youtube.com/playlist?list=PLCz1VSq-ZZLTnMoo8uaHrsIGIxfJnvAiQ) on YouTube follows the build, the electronics and the tuning.
-- These pages are the reference: background, drawings, connections. See the [index](README.md).
+- These pages are the reference: background, drawings, connections. See the [DODroid README](../README.md#documentation).
 - Questions: the [discussions](https://github.com/bjoerngiesler/BBDroids/discussions) here on GitHub, or the [Bavarian Builders' Discord](https://discord.gg/wAAEFpsfps). Please read the [FAQ](faq.md) first.
 - Software bugs and feature requests (only those): [issues](https://github.com/bjoerngiesler/BBDroids/issues).
 - If all else fails: bavarianbuilders@bavarianbuilders.net.

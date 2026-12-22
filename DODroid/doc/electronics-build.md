@@ -109,7 +109,7 @@ Please do not be confused by the different wire colors. The motor has 6 colored 
 
 ## Initial software test
 
-Flash the D-O firmware first: see [Building and installing the software](https://github.com/bjoerngiesler/BBDroids/wiki/01-General:-Building-and-installing-the-software), or [Converting from the old DODroid firmware](converting-from-old-dodroid.md) if your droid ran the old firmware.
+Flash the D-O firmware first: see [Building and flashing](building-and-flashing.md), or [Converting from the old DODroid firmware](converting-from-old-dodroid.md) if your droid ran the old firmware.
 
 Don't connect the batteries yet. Connect only the MKR WiFi 1010's USB port to your computer, and open a serial
 console (see [Console](usage.md#console)). The droid starts, finds no battery and runs on USB power only: the status

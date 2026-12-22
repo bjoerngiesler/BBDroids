@@ -6,7 +6,7 @@ Context for Claude Code working in `Arduino/BoxDroid` of the BBDroids repo.
 
 A ≈ 55 cm cube droid with rounded edges (radius ≈ 13 % of edge length) that moves by tumbling
 over its edges, driven by three orthogonal flywheels (BLDC spin-up, regulated hydraulic brakes).
-Read `docs/design-notes.md` and `docs/simulation-results.md` first – they contain the decisions
+Read `doc/design-notes.md` and `doc/simulation-results.md` first – they contain the decisions
 made so far and the reasoning behind them.
 
 ## Decisions (don't revisit without being asked)
@@ -30,7 +30,7 @@ made so far and the reasoning behind them.
 - Python + MuJoCo in `sim/`. `python sim/scripts/run.py <scenario>`; see `sim/README.md`.
 - Keep physical parameters in `sim/boxdroid_sim/model.py` and actuator limits in
   `controllers.py` (`T_MOTOR`, `T_BRAKE`) – single source of truth.
-- When adding a scenario, add it to `scripts/run.py` and record results in `docs/simulation-results.md`.
+- When adding a scenario, add it to `scripts/run.py` and record results in `doc/simulation-results.md`.
 
 ## Open tasks (suggested order)
 
