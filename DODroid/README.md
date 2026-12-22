@@ -20,6 +20,7 @@ Building:
 
 Running:
 - [Usage](doc/usage.md): remote mapping, drive modes, E-stop, low battery, self-test, LEDs, console
+- [Console reference](doc/console.md): every console command
 - [Caveats and FAQ](doc/faq.md): **read this before you operate your droid**
 
 Tuning:
@@ -280,7 +281,7 @@ To use the console, connect the droid by USB and open PlatformIO's Serial Monito
 | `drive off\|vel\|pos` | Switch the drive mode |
 | `estop [reset]` | Show whether the E-stop is latched, or clear it |
 | `play_sound [<folder>] <num>` | Play a sound |
-| `set_aerials A1 [A2 A3]` | Move the aerials, 0 to 180° |
+| `set_aerials <a> \| <a1> <a2> <a3>` | Move the aerials, 0 to 180° |
 
 These are typed without `d-o`:
 
@@ -290,6 +291,8 @@ These are typed without `d-o`:
 | `param <group> <name> <value>` | Set a parameter, e.g. `param Balance kp 22` |
 | `store` | Save all parameters to flash |
 | `crash` | Memory, the last reset's cause, and where the last crash happened (also printed at boot) |
+
+All commands, including the servo and timing commands, are in the [console reference](doc/console.md).
 
 ## Status LEDs
 

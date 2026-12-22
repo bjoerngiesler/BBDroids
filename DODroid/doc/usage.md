@@ -186,32 +186,14 @@ The head's control strip shows the drive mode as well.
 
 ## Console
 
-The console is a command line into the firmware. Connect D-O by USB and open a serial monitor:
-- **VS Code / PlatformIO:** the plug icon in the bottom bar (or Ctrl-Alt-S).
-- **Arduino IDE:** Tools > Serial Monitor (Ctrl-Shift-M). It sends a whole line at a time; the console echoes each character, so you see some odd output (`> h> he> hel> help` when you send `help`). That's only cosmetic.
-
-**Top-level commands:**
+The console is a command line into the firmware, over USB. The most useful commands:
 
 | Command | Effect |
 |---|---|
-| `help` | List the commands |
-| `status` | One status line per subsystem (`console`, `runloop`, `servos`, `d-o`) |
-| `params` | List all parameters with their values |
-| `param <group> <name> <value>` | Set a parameter, for example `param Balance kp 22` |
-| `store` | Save the parameters to flash, so they survive a restart |
-| `scan_i2c` | List the devices on the I2C bus |
-| `crash` | Memory, the last reset's cause, and where the last crash happened |
-
-**D-O's commands**, typed with `d-o` in front:
-
-| Command | Effect |
-|---|---|
-| `d-o status` | Detailed status: radio packets per second, motors, IMU, battery |
-| `d-o selftest` | Run the self-test again |
+| `d-o status` | Radio packets per second, motors, IMU, battery |
+| `params`, `param <group> <name> <value>`, `store` | List, set and save parameters |
 | `d-o drive off\|vel\|pos` | Switch the drive mode |
-| `d-o estop`, `d-o estop reset` | Show whether the E-stop is latched, or clear it |
-| `d-o play_sound [<folder>] <num>` | Play a sound |
-| `d-o set_aerials A1 [A2 A3]` | Move the aerials, 0 to 180° |
+| `d-o estop reset` | Clear a latched E-stop |
 
-Every subsystem also understands `<subsystem> help`, `status`, `start` and `stop`. `servos help` lists the servo
-commands; `runloop timing` shows how long each loop cycle takes.
+All commands, and how to connect, are in the [console reference](console.md).
+
