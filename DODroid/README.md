@@ -11,7 +11,8 @@ This software was written in 2023 and later by Björn Giesler <bjoern@giesler.de
 **Coming from the old D-O firmware?** Start with [Converting from the old DODroid firmware](doc/converting-from-old-dodroid.md).
 
 Building:
-- [Overview](doc/overview.md): what D-Ov2Evo is, print files, parts list, build decisions (aerials, head counterweight, materials), battery safety
+- [Overview](doc/overview.md): what D-Ov2Evo is, skills you need, parts list, where to ask, battery safety
+- [Building the hardware](doc/hardware-build.md): build order, print files, build decisions (aerials, head counterweight, materials)
 - [Building the power and main boards](doc/electronics-build.md), with the first software test
 - [Building and flashing the software](doc/building-and-flashing.md): tools, droid, head board and remote firmware, updates
 - [Servo setup](doc/servo-setup.md): IDs and speed for the Dynamixels
