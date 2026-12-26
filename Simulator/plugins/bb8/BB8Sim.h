@@ -116,6 +116,14 @@ struct Params {
     // balance goal in velocity mode
     double driveJerk = 0, balFFAccel = 0, balFFSpeed = 0;
     double faAccelToDome = 15, domeAccelTau = 0.5;
+    // Experiment, all 0 = firmware behaviour: dome leaning into the motion, feedforward only (no IMU: the dome's
+    // weight pulls the IMU, which would move the dome again). domeLeanSP / domeLeanSpeed: dome tilt over the
+    // ground, deg per m/s of the ramped speed setpoint / of the encoder speed low-passed with domeLeanTau (s; the
+    // encoder turns with the pendulum), + = forward. As D-O's fa_neck_speed_sp / fa_neck_speed: the setpoint leads,
+    // the real speed takes over. The upright part is fa_speed_sp_to_dome / fa_accel_to_dome / dome_accel_tau
+    // (with the lean feedforward: 0.0176 / 15 / 0.1).
+    double domeLeanSP = 0, domeLeanSpeed = 0, domeLeanTau = 0.5;
+    bool domeLeanToWeight = false;   // the lean share counts like the remote's for fa_dome_pitch_to_weight
     double faStaticPitchToDome = 0, faStaticRollToDome = 0, domeStaticTau = 2.0, staticRollGate = 1.0;
     double balStaticPitch = 0;
     bool autoShareClamp = true;
@@ -156,6 +164,7 @@ public:
 
     // State
     double t = 0, betaP = 0, betaR = 0;
+    double domeLeanShare = 0, domeLeanTilt_ = 0, domeLeanV_ = 0;   // the dome lean experiment's share of the dome pitch goal (servo deg), for the readout
     double pq[3], pqd[3], rq[3], rqd[3];
     double wX = 0, wZ = 0, psi = 0, psiDot = 0, aLat = 0;
     // Firmware state

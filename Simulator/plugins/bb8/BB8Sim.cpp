@@ -105,7 +105,7 @@ void BB8Sim::reset() {
     rollServo = ServoProfile(); domePServo = ServoProfile(); domeRServo = ServoProfile();
     rollServoGoal = 180; domePGoal = 180; domeRGoal = 180;
     applyParams();
-    ctrlAcc_ = 0; speedErr = 0; lastPitchCmd_ = 0; velRamped = 0; rampAcc = 0; accelCmdF = 0; retTimer_ = 0; prevRollGoal_ = 0;
+    domeLeanShare = domeLeanTilt_ = domeLeanV_ = 0; ctrlAcc_ = 0; speedErr = 0; lastPitchCmd_ = 0; velRamped = 0; rampAcc = 0; accelCmdF = 0; retTimer_ = 0; prevRollGoal_ = 0;
     retGoalStart_ = 0; retIStart_ = 0; rollReturning = false; goalHist_.clear(); goalRamped_ = 0; rollLoad = 0; rollLoadPeak = 0;
     rollKdEff = 0; tauM_ = tauR_ = 0;
 }
@@ -207,8 +207,15 @@ void BB8Sim::controlStep(double dt) {
     accelCmdF += (aCmd - accelCmdF) * std::min(1.0, dt / std::max(dt, p.domeAccelTau));
     bal.offset = vel;
     speedErr = inp.driveOn ? bal.offset - encSpeedFilt : 0;
+    // Dome leaning into the motion (experiment, feedforward only): a lean over the ground from the speed setpoint
+    // and the (slow) encoder speed
+    {
+        domeLeanV_ += (encSpeedFilt - domeLeanV_) * std::min(1.0, dt / std::max(dt, p.domeLeanTau));
+        domeLeanTilt_ = p.domePitchReduction * (p.domeLeanSP * bal.offset / 1000 + p.domeLeanSpeed * domeLeanV_ / 1000);
+        domeLeanShare = domeLeanTilt_;
+    }
     // Dome pitch compensation on the remote share of the head
-    double autoP = p.faSpeedSPToDome * bal.offset + p.faPitchToDome * p.domePitchReduction * lastPitchCmd_ + p.faAccelToDome * p.domePitchReduction * accelCmdF
+    double autoP = domeLeanShare - (p.domeLeanToWeight ? domeLeanTilt_ : 0) + p.faSpeedSPToDome * bal.offset + p.faPitchToDome * p.domePitchReduction * lastPitchCmd_ + p.faAccelToDome * p.domePitchReduction * accelCmdF
                  + p.faDomeSPAccel * speedErr + p.faStaticPitchToDome * p.domePitchReduction * staticP_;
     double autoPReal = p.autoShareClamp ? std::max(-p.domePitchRange, std::min(p.domePitchRange, autoP)) : autoP;
     double domePitchMeas = ((domePServo.pos - 180) - (p.domeCompRemoteOnly ? autoPReal : 0)) / p.domePitchReduction;
@@ -280,7 +287,7 @@ void BB8Sim::controlStep(double dt) {
         remPs_ = remPs_ + std::max(-mP, std::min(mP, remoteP_ - remPs_));
         remRs_ = remRs_ + std::max(-mR, std::min(mR, remoteR_ - remRs_));
     } else { remPs_ = remoteP_; remRs_ = remoteR_; }
-    domePGoal = 180 + remPs_ + p.faSpeedSPToDome * bal.offset + p.faPitchToDome * p.domePitchReduction * pitch
+    domePGoal = 180 + remPs_ + domeLeanShare + p.faSpeedSPToDome * bal.offset + p.faPitchToDome * p.domePitchReduction * pitch
               + p.faAccelToDome * p.domePitchReduction * accelCmdF + p.faDomeSPAccel * speedErr
               + p.faStaticPitchToDome * p.domePitchReduction * staticP_;
     domeRGoal = 180 + remRs_ + p.faRollSPToDome * roll.goal + p.faStaticRollToDome * DOME_ROLL_REDUCTION * staticR_;
