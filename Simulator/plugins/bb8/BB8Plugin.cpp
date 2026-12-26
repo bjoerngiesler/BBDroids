@@ -172,11 +172,12 @@ const BBSimInput INPUTS[] = {
     {"turn", 0, I_CEN, 1, BBSIM_KEY_LEFTRIGHT, 2},
     {"vel", 1, I_CEN, 1, BBSIM_KEY_UPDOWN, 1},
     // keyboard: W / S dome forward / back, A / D dome roll (D to the side the right arrow leans), Q / E dome rotation.
-    // The plugin negates the head inputs (D-O's conventions), so the keys are inverted. Held, a key goes to full
+    // The plugin negates the head inputs (D-O's conventions), so pitch and roll keys are inverted; E turns the dome
+    // right (the model's dome heading + = left). Held, a key goes to full
     // stick in 1 s; dome_pitch_range / dome_roll_range stop the dome, dome_remote_rate slews it, as with a remote.
     {"headP", 2, I_CEN, 0, BBSIM_KEY_WS | BBSIM_KEY_INVERT, 1},
     {"headR", 3, I_CEN, 0, BBSIM_KEY_AD | BBSIM_KEY_INVERT, 1},
-    {"headH", 4, I_CEN, 0, BBSIM_KEY_QE | BBSIM_KEY_INVERT, 1},
+    {"headH", 4, I_CEN, 0, BBSIM_KEY_QE, 1},
 };
 enum { IN_TURN, IN_VEL, IN_HEADP, IN_HEADR, IN_HEADH, NUM_INPUTS };
 

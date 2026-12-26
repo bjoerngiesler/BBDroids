@@ -164,13 +164,13 @@ static void autotuneStep(Instance& in) {
 #define I_CEN {-100, -50, 0, 50, 100}
 #define I_POS {0, 25, 50, 75, 100}
 const BBSimInput INPUTS[] = {
-    // keyboard: arrows drive; W / S head pitch, A / D head roll, Q / E head heading, as the remote's head stick
-    // (+ = stick forward / right); Z / X neck lean
+    // keyboard: arrows drive; W / S head nose down / up, A / D head roll right side down / up, Q / E head heading
+    // left / right (model: head pitch + = nose up, heading + = left, roll + = right side down); Z / X neck lean
     {"turn", 0, I_CEN, 1, BBSIM_KEY_LEFTRIGHT, 3},
     {"vel", 1, I_CEN, 1, BBSIM_KEY_UPDOWN, 3},
-    {"headP", 2, I_CEN, 0, BBSIM_KEY_WS, 1},
+    {"headP", 2, I_CEN, 0, BBSIM_KEY_WS | BBSIM_KEY_INVERT, 1},
     {"headR", 3, I_CEN, 0, BBSIM_KEY_AD, 1},
-    {"headH", 4, I_CEN, 0, BBSIM_KEY_QE, 1},
+    {"headH", 4, I_CEN, 0, BBSIM_KEY_QE | BBSIM_KEY_INVERT, 1},
     {"nod", 1 + 19, I_CEN, 0, BBSIM_KEY_ZX, 2},
     {"vol", 8, I_POS, 0, 0, 0},
     {"drvVel", 15, I_POS, 0, 0, 0},
@@ -233,6 +233,17 @@ std::vector<Def> makeParams() {
                   BBSIM_FIRMWARE, BBSIM_BOOL, 0, 1, 1, 0, nullptr, 1},
                  [](const Instance& s) { return s.sim.p.autoPosAtRest ? 1.0 : 0.0; },
                  [](Instance& s, double v) { s.sim.p.autoPosAtRest = v != 0; }});
+    d.push_back({{"head", "head_look", "Look-goal head solve", "", "Experiment, not in the firmware: the head stick and free animation "
+                  "say where the head looks (heading, then a nod about the head's own sideways axis, then a roll), solved into "
+                  "D-O's pitch / heading / roll servos. Nod and roll shrink where the servo ranges run out (near 90 deg heading)",
+                  BBSIM_FIRMWARE, BBSIM_BOOL, 0, 1, 1, 0, nullptr, 1},
+                 [](const Instance& s) { return s.sim.p.headLook ? 1.0 : 0.0; },
+                 [](Instance& s, double v) { s.sim.p.headLook = v != 0; }});
+    d.push_back({{"head", "head_look_fade", "Look solve: fade from heading", "deg", "Experiment: from this heading on, the look nod and "
+                  "roll fade out towards 90 deg, where D-O's chain can't nod the head",
+                  BBSIM_FIRMWARE, BBSIM_FLOAT, 30, 89, 1, 70, nullptr, 1},
+                 [](const Instance& s) { return s.sim.p.headLookFade; },
+                 [](Instance& s, double v) { s.sim.p.headLookFade = v; }});
     for(Def x: {
         fw("pid", "wheel_kp", &P::wheelKp, 0, 0.5, 0.005, "Proportional constant for wheel speed PID controller"),
         fw("pid", "wheel_ki", &P::wheelKi, 0, 3, 0.01, "Integrative constant for wheel speed PID controller"),
@@ -496,6 +507,8 @@ int readout(BBSimInstance* s, int i, const char** label, char* b, int n) {
     case 9: *label = "Autotune"; snprintf(b, n, "%s", I(s)->tune.status.c_str()); return 1;
     case 10: *label = "  last"; snprintf(b, n, "%s", I(s)->tune.last.empty() ? "-" : I(s)->tune.last.c_str()); return 1;
     case 11: *label = "  result"; snprintf(b, n, "%s", I(s)->tune.result.empty() ? "-" : I(s)->tune.result.c_str()); return 1;
+    case 12: *label = "Head pitch / heading / roll"; snprintf(b, n, "%.0f / %.0f / %.0f deg%s", d.headPitch, d.headHeading, d.headRoll,
+                                                              d.p.headLook && d.headLookShare < 0.999 ? " (look limited)" : ""); return 1;
     }
     return 0;
 }

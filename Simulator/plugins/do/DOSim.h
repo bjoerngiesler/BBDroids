@@ -122,6 +122,12 @@ struct Params {
     double faNeckIMUAccel = 0, faNeckIMUPitch = 0.7, faNeckSPAccel = -0.005, faNeckSpeed = -0.01, faNeckSpeedSP = -0.04;
     double faHeadPitchSpeedSP = -0.01, faHeadRollTurn = 0.10, faHeadHeadingTurn = 0.14;
     double headPitchRange = 45, headRollRange = 45, headHeadingRange = 90;   // servo degrees around 180 (firmware setRange())
+    // Experiment, not in the firmware (false = firmware): the head inputs and free animation are a "look" goal --
+    // heading first, then a nod about the head's own sideways axis, then a roll about its line of sight, on top of the
+    // neck compensation -- solved into D-O's pitch / heading / roll chain. Without it the remote drives the joints, so
+    // with the head turned aside the pitch servo tilts the head about the droid's axis, not the head's.
+    bool headLook = false;
+    double headLookFade = 70;   // deg heading from which the look nod / roll fade out towards 90
     bool turning = true;
 };
 
@@ -165,6 +171,7 @@ public:
     double goalVel = 0, goalRot = 0, curVel = 0, curAcc = 0, curRot = 0, pwmL = 0, pwmR = 0, balOut = 0;
     double neckGoal = 0, headPitch = 0, headHeading = 0, headRoll = 0;   // firmware goals (degrees)
     double headPitchAct = 0, headHeadingAct = 0, headRollAct = 0;         // where the head servos are
+    double headLookShare = 1;   // headLook: share of the look nod and roll the servo ranges allow (1 = all)
     std::deque<Sample> log;                        // up to 1000 samples (20 s)
 
     double pitchDeg() const { return -p.imuPitchSign * (q[1] + betaP) * R2D; }   // relative to true vertical (slopes)
@@ -190,7 +197,8 @@ private:
     struct Encoder { double ticks = 0, speed = 0, filt = 0, posMM = 0; LowPassFilter f{25, 100}; };
     int wantedMode() const { return p.driveMode == SET_POS ? POS : VEL; }
     void switchDrive(int m);
-    void switchAutoPos(int m);   // VEL <-> AUTO_POS, as set by autoPosAtRest
+    void switchAutoPos(int m);
+    void solveHeadLook(double base, double heading, double nod, double roll);   // VEL <-> AUTO_POS, as set by autoPosAtRest
     void controlTick(double dt);
     void stepDrive(double dt, double pitch);
     void stepHead(double pitch, double yawRate);

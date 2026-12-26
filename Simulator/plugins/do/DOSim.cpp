@@ -191,13 +191,56 @@ void DOSim::stepHead(double pitch, double yawRate) {
     neck = std::max(-p.neckRange, std::min(p.neckRange, neck));
     neckGoal = neck;                                     // servo degrees, + = neck backward
     neckTarget_ = -p.neckServoSign * neck / p.neckGear * D2R; // relative neck angle, + = forward
-    headPitch = -nod + input.headP + p.faHeadPitchSpeedSP * speedSP;
+    double base = -nod + p.faHeadPitchSpeedSP * speedSP;   // neck compensation, about the headbox's axis
+    headPitch = base + input.headP;
     headHeading = p.faHeadHeadingTurn * yawRate + input.headH;
     headRoll = -p.faHeadRollTurn * yawRate + input.headR;
-    // the firmware's servo ranges (Servos::setRange(), 180 +- range) clamp the goals
     auto lim = [](double v, double r) { return std::max(-r, std::min(r, v)); };
+    if(p.headLook) solveHeadLook(base, headHeading, input.headP, headRoll);
+    // the firmware's servo ranges (Servos::setRange(), 180 +- range) clamp the goals
     headPitch = lim(headPitch, p.headPitchRange); headHeading = lim(headHeading, p.headHeadingRange);
     headRoll = lim(headRoll, p.headRollRange);
+}
+
+// Look goal -> joints. Frames as in the model (do_urdf.py: x forward, y left, z up): the headbox pitches about y by
+// -headPitch, the heading turns about z by +headHeading (left), the roll turns about x by +headRoll (right side down).
+// Goal: Ry(-base) Rz(heading) Ry(-nod) Rx(roll), i.e. the neck compensation, then where the head looks, then a nod
+// about the head's own sideways axis and a roll about its line of sight. Solved for Ry(a) Rz(b) Rx(c); singular at a
+// heading of +-90 deg, where nod and roll ask for unbounded pitch and roll angles. The heading is kept exactly; the
+// nod and roll are scaled back (bisection) until pitch and roll fit their servo ranges.
+namespace {
+struct M3 { double m[3][3]; };
+M3 mul(const M3& A, const M3& B) {
+    M3 C{};
+    for(int i = 0; i < 3; i++) for(int j = 0; j < 3; j++) for(int k = 0; k < 3; k++) C.m[i][j] += A.m[i][k] * B.m[k][j];
+    return C;
+}
+M3 rx(double a) { double c = cos(a), s = sin(a); return {{{1, 0, 0}, {0, c, -s}, {0, s, c}}}; }
+M3 ry(double a) { double c = cos(a), s = sin(a); return {{{c, 0, s}, {0, 1, 0}, {-s, 0, c}}}; }
+M3 rz(double a) { double c = cos(a), s = sin(a); return {{{c, -s, 0}, {s, c, 0}, {0, 0, 1}}}; }
+}
+
+void DOSim::solveHeadLook(double base, double heading, double nod, double roll) {
+    auto solve = [&](double share, double& P, double& H, double& R) {
+        M3 g = mul(mul(ry(-base * D2R), rz(heading * D2R)), mul(ry(-nod * share * D2R), rx(roll * share * D2R)));
+        double b = asin(std::max(-1.0, std::min(1.0, g.m[1][0])));
+        double a = atan2(-g.m[2][0], g.m[0][0]), c = atan2(-g.m[1][2], g.m[1][1]);
+        P = -a * R2D; H = b * R2D; R = c * R2D;
+    };
+    // Near +-90 deg heading the roll the nod needs grows like tan(heading): the roll budget fades to 0 between
+    // headLookFade and 90 deg, so the joints come back to the plain heading smoothly instead of jumping at 90.
+    double fade = std::max(0.0, std::min(1.0, (90 - fabs(heading)) / std::max(1e-3, 90 - p.headLookFade)));
+    auto fits = [&](double P, double R) { return fabs(P) <= p.headPitchRange + 1e-6 && fabs(R) <= p.headRollRange * fade + 1e-6; };
+    double P, H, R;
+    solve(1, P, H, R);
+    double share = 1;
+    if(!fits(P, R)) {
+        double lo = 0, hi = 1;
+        for(int i = 0; i < 14; i++) { double m = (lo + hi) / 2; solve(m, P, H, R); (fits(P, R) ? lo : hi) = m; }
+        share = lo; solve(lo, P, H, R);
+    }
+    headLookShare = share;
+    headPitch = P; headHeading = H; headRoll = R;
 }
 
 // ---- physics
