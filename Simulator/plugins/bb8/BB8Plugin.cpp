@@ -169,14 +169,13 @@ void autotuneStep(Instance& in) {
 // firmware), headH -> dome rotation (cosmetic)
 #define I_CEN {-100, -50, 0, 50, 100}
 const BBSimInput INPUTS[] = {
-    {"turn", 0, I_CEN, 1, BBSIM_KEY_LEFTRIGHT, 2},
-    {"vel", 1, I_CEN, 1, BBSIM_KEY_UPDOWN, 1},
-    // keyboard: W / S dome forward / back, A / D dome roll (D to the side the right arrow leans), Q / E dome rotation.
-    // The plugin negates the head inputs (D-O's conventions), so pitch and roll keys are inverted; E turns the dome
-    // right (the model's dome heading + = left). Held, a key goes to full
-    // stick in 1 s; dome_pitch_range / dome_roll_range stop the dome, dome_remote_rate slews it, as with a remote.
-    {"headP", 2, I_CEN, 0, BBSIM_KEY_WS | BBSIM_KEY_INVERT, 1},
-    {"headR", 3, I_CEN, 0, BBSIM_KEY_AD | BBSIM_KEY_INVERT, 1},
+    // keyboard (and on-screen sticks): W / S drive, A / D lean; up / down arrows dome forward / back, left / right dome
+    // roll, Q / E dome rotation (E: right, the model's dome heading + = left). The plugin negates the head inputs (D-O's
+    // conventions), so pitch and roll keys are inverted. Without a remote, full deflection = the dome's range.
+    {"turn", 0, I_CEN, 1, BBSIM_KEY_AD, 2},
+    {"vel", 1, I_CEN, 1, BBSIM_KEY_WS, 1},
+    {"headP", 2, I_CEN, 0, BBSIM_KEY_UPDOWN | BBSIM_KEY_INVERT, 1},
+    {"headR", 3, I_CEN, 0, BBSIM_KEY_LEFTRIGHT | BBSIM_KEY_INVERT, 1},
     {"headH", 4, I_CEN, 0, BBSIM_KEY_QE, 1},
 };
 enum { IN_TURN, IN_VEL, IN_HEADP, IN_HEADR, IN_HEADH, NUM_INPUTS };
@@ -460,7 +459,10 @@ void setInputs(BBSimInstance* s, const double* v, int remote) {
     Instance& st = *I(s);
     bb8sim::Input& in = st.sim.input;
     if(st.tune.run == AT_OFF) { in.vel = clamp1(v[IN_VEL]); in.roll = clamp1(v[IN_TURN]); }   // else the autotune drives
-    in.headP = -clamp1(v[IN_HEADP]) * 180; in.headR = -clamp1(v[IN_HEADR]) * 180;
+    // a remote's head stick is unscaled (+-1 = +-180 servo degrees, as the firmware); keyboard and on-screen sticks
+    // span the dome's range, as the browser simulation's pad
+    double sp = remote ? 180 : st.sim.p.domePitchRange * st.sim.p.domePitchReduction, sr = remote ? 180 : st.sim.p.domeRollRange * 2;
+    in.headP = -clamp1(v[IN_HEADP]) * sp; in.headR = -clamp1(v[IN_HEADR]) * sr;
     // the dome follows a remote while it sends, the keyboard while a head key is off centre (then it anneals back)
     in.headHeld = remote != 0 || v[IN_HEADP] != 0 || v[IN_HEADR] != 0;
     st.domeH = -clamp1(v[IN_HEADH]) * 180;
@@ -550,7 +552,7 @@ extern "C" BBSIM_EXPORT const BBSimPlugin* bbsim_plugin(void) {
         p.defaultName = "BB8Sim";
         p.modelName = "BB8";
         p.droidType = 3;   // DROID_TYPE_BALANCING_2AXIS
-        p.keyHelp = "Arrows drive, left / right lean (turns while driving);\nW/S dome pitch, A/D dome roll, Q/E dome rotation";
+        p.keyHelp = "W/S drive, A/D lean (turns while driving);\narrows dome pitch / roll, Q/E dome rotation";
         p.numInputs = NUM_INPUTS; p.inputs = INPUTS;
         p.numParams = (int)paramInfo().size(); p.params = paramInfo().data();
         p.numChannels = NUM_CHANNELS; p.channels = channelInfo().data();

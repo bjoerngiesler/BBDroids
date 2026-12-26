@@ -528,6 +528,81 @@ static void panel(SimLink& link, const SimSnapshot& s, const AppOptions& o, bool
     ImGui::End();
 }
 
+// On-screen sticks, as in the browser simulations. Left: the inputs on A/D (x) and W/S (y), right: Q/E (x) and the
+// up / down arrows (y). Dragged, a stick sets its inputs directly (full deflection = the droid's full input; the
+// plugins scale head inputs to the servo ranges while no remote sends); released, it springs back unless "Hold sticks".
+struct StickPad { float x = 0, y = 0; bool active = false; };
+static StickPad g_pads[2];
+static bool g_padHold = false;
+
+//! Which pad axis an input's key belongs to: pad 0/1, axis 0 = x / 1 = y; false if none
+static bool padAxis(int key, int& pad, int& axis) {
+    switch(key & ~BBSIM_KEY_INVERT) {
+    case BBSIM_KEY_AD: pad = 0; axis = 0; return true;
+    case BBSIM_KEY_WS: pad = 0; axis = 1; return true;
+    case BBSIM_KEY_QE: pad = 1; axis = 0; return true;
+    case BBSIM_KEY_UPDOWN: pad = 1; axis = 1; return true;
+    default: return false;
+    }
+}
+
+static void stickPad(const char* id, StickPad& p, float size, const std::string& caption) {
+    ImGui::BeginGroup();
+    ImVec2 p0 = ImGui::GetCursorScreenPos();
+    ImGui::InvisibleButton(id, ImVec2(size, size));
+    float rad = size / 2;
+    ImVec2 c(p0.x + rad, p0.y + rad);
+    p.active = ImGui::IsItemActive();
+    if(p.active) {
+        ImVec2 m = ImGui::GetIO().MousePos;
+        float x = (m.x - c.x) / (rad * 0.8f), y = -(m.y - c.y) / (rad * 0.8f);
+        float len = sqrtf(x * x + y * y);
+        if(len > 1) { x /= len; y /= len; }
+        // circle -> square: stretch radially so the circle's edge maps to the square's (45 deg gives 1 / 1)
+        float mx = std::max(fabsf(x), fabsf(y)), f = mx > 1e-6f ? sqrtf(x * x + y * y) / mx : 1;
+        p.x = std::max(-1.0f, std::min(1.0f, x * f)); p.y = std::max(-1.0f, std::min(1.0f, y * f));
+    } else if(!g_padHold) p.x = p.y = 0;
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    dl->AddCircleFilled(c, rad, ui::PANEL2, 48);
+    dl->AddCircle(c, rad, ui::BORDER, 48, 1.5f);
+    dl->AddCircle(c, rad * 0.8f, ui::BORDER, 48, 1);
+    dl->AddLine(ImVec2(c.x, c.y - rad * 0.85f), ImVec2(c.x, c.y + rad * 0.85f), ui::BORDER);
+    dl->AddLine(ImVec2(c.x - rad * 0.85f, c.y), ImVec2(c.x + rad * 0.85f, c.y), ui::BORDER);
+    // the knob where the stick points (square -> circle back for drawing)
+    float kx = p.x, ky = p.y, mx = std::max(fabsf(kx), fabsf(ky)), l = sqrtf(kx * kx + ky * ky);
+    if(l > 1e-6f) { kx *= mx / l; ky *= mx / l; }
+    bool on = p.active || p.x != 0 || p.y != 0;
+    dl->AddCircleFilled(ImVec2(c.x + kx * rad * 0.8f, c.y - ky * rad * 0.8f), rad * 0.16f, on ? ui::ACCENT : ui::MUTED, 24);
+    ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + size);
+    ImGui::TextColored(ImColor(ui::MUTED), "%s", caption.c_str());
+    ImGui::PopTextWrapPos();
+    ImGui::EndGroup();
+}
+
+static void stickPads(const BBSimPlugin& api, const SimSnapshot& s) {
+    std::string cap[2][2];   // [pad][axis]: input names and values
+    bool any[2] = {false, false};
+    for(int i = 0; i < api.numInputs; i++) {
+        int pad, axis;
+        if(!padAxis(api.inputs[i].key, pad, axis)) continue;
+        any[pad] = true;
+        char b[64];
+        snprintf(b, sizeof b, "%s %+.2f", api.inputs[i].name, i < (int)s.inputs.size() ? s.inputs[i] : 0.0);
+        cap[pad][axis] += (cap[pad][axis].empty() ? "" : ", ") + std::string(b);
+    }
+    if(!any[0] && !any[1]) return;
+    if(s.remoteLive) ImGui::TextColored(ImColor(ui::MUTED), "Sticks: the remote drives");
+    float gap = px(24), size = std::min(px(120), (ImGui::GetContentRegionAvail().x - gap) / 2);
+    float x0 = ImGui::GetCursorPosX() + (ImGui::GetContentRegionAvail().x - 2 * size - gap) / 2;
+    for(int k = 0; k < 2; k++) {
+        if(k == 1) ImGui::SameLine(x0 + size + gap); else ImGui::SetCursorPosX(x0);
+        std::string c = cap[k][1] + (cap[k][1].empty() || cap[k][0].empty() ? "" : "\n") + cap[k][0];
+        stickPad(k == 0 ? "##padL" : "##padR", g_pads[k], size, any[k] ? c : "-");
+    }
+    ImGui::Checkbox("Hold sticks", &g_padHold);
+    if(ImGui::IsItemHovered()) ImGui::SetTooltip("Released, the sticks stay where they are (a key on that axis takes over and centres it)");
+}
+
 static void drivePanel(SimLink& link, const SimSnapshot& s, const AppOptions& o, bool& camFollow) {
     ImGui::SeparatorText("Connection");
     if(!s.error.empty()) ImGui::TextColored(ImColor(ui::WARN), "%s", s.error.c_str());
@@ -541,7 +616,7 @@ static void drivePanel(SimLink& link, const SimSnapshot& s, const AppOptions& o,
             ImGui::Text("Paired with %s", names.c_str());
         }
         if(s.remoteLive) ImGui::TextColored(ImColor(ui::OK), "Remote drives: %.0f packets/s", s.packetRate);
-        else ImGui::TextColored(ImColor(ui::MUTED), "No remote sending: the keyboard drives");
+        else ImGui::TextColored(ImColor(ui::MUTED), "No remote sending: sticks and keyboard drive");
     }
     passwordField(link, s, o);
 
@@ -553,6 +628,7 @@ static void drivePanel(SimLink& link, const SimSnapshot& s, const AppOptions& o,
     if(ImGui::Button(s.paused ? "Resume" : "Pause")) link.setPaused(!s.paused);
     ImGui::SameLine();
     if(ImGui::Button("Reset")) link.reset();
+    stickPads(api, s);
     for(int i = 0; i < api.numParams; i++) if(api.params[i].kind == BBSIM_CONTROL) pluginParam(link, i);
     static const double scales[] = {1, 0.5, 0.25, 0.1, 2, 5, 10};
     static const char* scaleNames[] = {"Real time", "0.5x", "0.25x", "0.1x", "2x", "5x", "10x (e.g. autotune)"};
@@ -693,7 +769,8 @@ int main(int argc, char** argv) {
         float dt = (millis() - lastFrame) / 1000.0f;
         lastFrame = millis();
 
-        // Keyboard: the plugin's keyboard inputs ramp towards the keys' value, back to 0 when released
+        // Keyboard: the plugin's keyboard inputs ramp towards the keys' value, back to 0 when released. A dragged (or
+        // held) on-screen stick sets its inputs directly; a key on the same axis takes over and centres the stick.
         const bool* keys = SDL_GetKeyboardState(nullptr);
         for(int i = 0; i < api.numInputs; i++) {
             const BBSimInput& in = api.inputs[i];
@@ -708,7 +785,15 @@ int main(int argc, char** argv) {
             else continue;
             if(in.key & BBSIM_KEY_INVERT) std::swap(pos, neg);
             // keeps driving while sliders are used -- only typing into a field takes the keys
+            bool pressed = !io.WantTextInput && (keys[pos] || keys[neg]);
             double goal = io.WantTextInput ? 0 : (keys[pos] ? 1 : 0) - (keys[neg] ? 1 : 0);
+            int pad, padAx;
+            if(padAxis(in.key, pad, padAx)) {
+                StickPad& sp = g_pads[pad];
+                float& v = padAx ? sp.y : sp.x;
+                if(pressed) v = 0;
+                else if(sp.active || v != 0) { local[i] = (in.key & BBSIM_KEY_INVERT ? -1 : 1) * v; continue; }
+            }
             double d = goal - local[i], mx = in.keyRate * dt;
             local[i] += std::max(-mx, std::min(mx, d));
         }

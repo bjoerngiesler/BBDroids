@@ -164,12 +164,13 @@ static void autotuneStep(Instance& in) {
 #define I_CEN {-100, -50, 0, 50, 100}
 #define I_POS {0, 25, 50, 75, 100}
 const BBSimInput INPUTS[] = {
-    // keyboard: arrows drive; W / S head nose down / up, A / D head roll right side down / up, Q / E head heading
-    // left / right (model: head pitch + = nose up, heading + = left, roll + = right side down); Z / X neck lean
-    {"turn", 0, I_CEN, 1, BBSIM_KEY_LEFTRIGHT, 3},
-    {"vel", 1, I_CEN, 1, BBSIM_KEY_UPDOWN, 3},
-    {"headP", 2, I_CEN, 0, BBSIM_KEY_WS | BBSIM_KEY_INVERT, 1},
-    {"headR", 3, I_CEN, 0, BBSIM_KEY_AD, 1},
+    // keyboard (and on-screen sticks): W / S drive, A / D turn; up / down arrows head nose down / up, left / right head
+    // roll left / right side down, Q / E head heading left / right (model: head pitch + = nose up, heading + = left,
+    // roll + = right side down); Z / X neck lean. Without a remote, full deflection = the servo range.
+    {"turn", 0, I_CEN, 1, BBSIM_KEY_AD, 3},
+    {"vel", 1, I_CEN, 1, BBSIM_KEY_WS, 3},
+    {"headP", 2, I_CEN, 0, BBSIM_KEY_UPDOWN | BBSIM_KEY_INVERT, 1},
+    {"headR", 3, I_CEN, 0, BBSIM_KEY_LEFTRIGHT, 1},
     {"headH", 4, I_CEN, 0, BBSIM_KEY_QE | BBSIM_KEY_INVERT, 1},
     {"nod", 1 + 19, I_CEN, 0, BBSIM_KEY_ZX, 2},
     {"vol", 8, I_POS, 0, 0, 0},
@@ -439,14 +440,17 @@ double getParam(BBSimInstance* s, int i) { return i >= 0 && i < (int)params().si
 void setParam(BBSimInstance* s, int i, double v) { if(i >= 0 && i < (int)params().size()) params()[i].set(*I(s), v); }
 
 // As the browser simulation with a remote: head angles unscaled, +-1 = +-180 degrees (the firmware's convention)
-void setInputs(BBSimInstance* s, const double* v, int) {
+void setInputs(BBSimInstance* s, const double* v, int remote) {
     dosim::Input& in = I(s)->sim.input;
+    // a remote's head stick is unscaled; keyboard and on-screen sticks span the servo ranges
+    const dosim::Params& p = I(s)->sim.p;
+    double sp = remote ? 180 : p.headPitchRange, sh = remote ? 180 : p.headHeadingRange, sr = remote ? 180 : p.headRollRange;
     if(I(s)->tune.run != AT_OFF) {   // the autotune drives; the head stays with the remote
-        in.headP = clamp1(v[IN_HEADP]) * 180; in.headH = clamp1(v[IN_HEADH]) * 180; in.headR = clamp1(v[IN_HEADR]) * 180;
+        in.headP = clamp1(v[IN_HEADP]) * sp; in.headH = clamp1(v[IN_HEADH]) * sh; in.headR = clamp1(v[IN_HEADR]) * sr;
         return;
     }
     in.vel = clamp1(v[IN_VEL]); in.rot = clamp1(v[IN_TURN]); in.lean = clamp1(v[IN_NOD]);
-    in.headP = clamp1(v[IN_HEADP]) * 180; in.headH = clamp1(v[IN_HEADH]) * 180; in.headR = clamp1(v[IN_HEADR]) * 180;
+    in.headP = clamp1(v[IN_HEADP]) * sp; in.headH = clamp1(v[IN_HEADH]) * sh; in.headR = clamp1(v[IN_HEADR]) * sr;
 }
 void setDriveOn(BBSimInstance* s, int on) {
     Instance& in = *I(s);
@@ -533,7 +537,7 @@ extern "C" BBSIM_EXPORT const BBSimPlugin* bbsim_plugin(void) {
         p.defaultName = "DOSim";
         p.modelName = "DO";
         p.droidType = 2;   // DROID_TYPE_BALANCING_1AXIS
-        p.keyHelp = "Arrows drive; W/S head pitch, A/D head roll,\nQ/E head heading, Z/X neck lean";
+        p.keyHelp = "W/S drive, A/D turn; arrows head pitch / roll,\nQ/E head heading, Z/X neck lean";
         p.numInputs = NUM_INPUTS; p.inputs = INPUTS;
         p.numParams = (int)paramInfo().size(); p.params = paramInfo().data();
         p.numChannels = NUM_CHANNELS; p.channels = channelInfo().data();
