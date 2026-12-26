@@ -10,7 +10,7 @@
     MonacoSimulator --headless [--seconds <n>] [...]     no window: prints the state once a second (tests)
 
   Transport options as for the Monaco host tools (Transport.h): UDP on the LAN by default, --sat <device>
-  [--sat-bridge <radio>], --ble. Keys (while no remote sends) as the plugin says, e.g. arrows drive, W/S A/D Q/E head;
+  [--sat-bridge <radio>], --ble. Keys (while no remote sends) as the plugin says, e.g. W/S A/D drive, arrows head pitch / roll, Q/E head yaw;
   Space pause, R reset; drag to turn the camera, scroll to zoom; Ctrl + / Ctrl - / Ctrl 0 the size of the panel.
 */
 #include "SimLink.h"
@@ -90,7 +90,7 @@ static void usage() {
            "  --seconds <n>         stop after n seconds\n"
            "  --screenshot <f.bmp>  save the window after --screenshot-after seconds (default 3)\n\n"
            "%s\n"
-           "Keys: as the droid's panel says (e.g. arrows drive, W/S A/D Q/E head) while no remote sends; Space pause, R reset.\n", transportHelp());
+           "Keys: as the droid's panel says (e.g. W/S A/D drive, arrows and Q/E head) while no remote sends; Space pause, R reset.\n", transportHelp());
 }
 
 static bool parseArgs(int argc, char** argv, AppOptions& o) {
@@ -528,8 +528,8 @@ static void panel(SimLink& link, const SimSnapshot& s, const AppOptions& o, bool
     ImGui::End();
 }
 
-// On-screen sticks, as in the browser simulations. Left: the inputs on A/D (x) and W/S (y), right: Q/E (x) and the
-// up / down arrows (y). Dragged, a stick sets its inputs directly (full deflection = the droid's full input; the
+// On-screen sticks, as in the browser simulations. Left: the inputs on A/D (x) and W/S (y), right: the arrows (x:
+// left / right, y: up / down). Dragged, a stick sets its inputs directly (full deflection = the droid's full input; the
 // plugins scale head inputs to the servo ranges while no remote sends); released, it springs back unless "Hold sticks".
 struct StickPad { float x = 0, y = 0; bool active = false; };
 static StickPad g_pads[2];
@@ -540,7 +540,7 @@ static bool padAxis(int key, int& pad, int& axis) {
     switch(key & ~BBSIM_KEY_INVERT) {
     case BBSIM_KEY_AD: pad = 0; axis = 0; return true;
     case BBSIM_KEY_WS: pad = 0; axis = 1; return true;
-    case BBSIM_KEY_QE: pad = 1; axis = 0; return true;
+    case BBSIM_KEY_LEFTRIGHT: pad = 1; axis = 0; return true;
     case BBSIM_KEY_UPDOWN: pad = 1; axis = 1; return true;
     default: return false;
     }

@@ -49,7 +49,7 @@ enum {
 };
 /* Keyboard axes of the simulator (while no remote sends). Convention: W/S A/D drive, the arrows move the head (up /
    down pitch, left / right roll), Q/E turn it. The on-screen sticks follow the keys: left stick A/D (x) and W/S (y),
-   right stick Q/E (x) and the up / down arrows (y) */
+   right stick the arrows (x left / right, y up / down) */
 enum { BBSIM_KEY_NONE = 0, BBSIM_KEY_WS = 1, BBSIM_KEY_AD = 2, BBSIM_KEY_QE = 3,
        BBSIM_KEY_UPDOWN = 4,      /* arrow up +1, down -1 */
        BBSIM_KEY_LEFTRIGHT = 5,   /* arrow right +1, left -1 */
