@@ -63,7 +63,7 @@ PLUGCXX  += -std=gnu++17 -O2 -g -Wall -Wno-unused -fvisibility=hidden -Iinclude 
 PLUGINS  := droids/do.$(PLUGEXT) droids/bb8.$(PLUGEXT) droids/boxdroid.$(PLUGEXT)
 CORESRC  := core/Course.cpp
 DOSRC    := plugins/do/DOSim.cpp plugins/do/DOPlugin.cpp ../DODroid/src/DOAutotune.cpp   # the firmware's autotune, plain C++
-BB8SRC   := plugins/bb8/BB8Sim.cpp plugins/bb8/BB8Plugin.cpp
+BB8SRC   := plugins/bb8/BB8Sim.cpp plugins/bb8/BB8Plugin.cpp ../BB8Droid/src/BB8Autotune.cpp   # the firmware's autotune
 BOXSRC   := plugins/boxdroid/BoxSim.cpp plugins/boxdroid/BoxPlugin.cpp
 TOOLSBIN := bbr_simrun$(EXE) $(BUILD)/bb8_robustness$(EXE)
 
@@ -140,9 +140,9 @@ droids/do.$(PLUGEXT): $(DOSRC) $(CORESRC) plugins/do/DOSim.h include/BBSimPlugin
 	@mkdir -p droids
 	$(CXX) $(PLUGCXX) $(PLUGFLAGS) -Iplugins/do -I../DODroid/include $(DOSRC) -o $@
 
-droids/bb8.$(PLUGEXT): $(BB8SRC) plugins/bb8/BB8Sim.h include/BBSimPlugin.h core/PluginSupport.h core/Terrain.h Makefile
+droids/bb8.$(PLUGEXT): $(BB8SRC) plugins/bb8/BB8Sim.h include/BBSimPlugin.h core/PluginSupport.h core/Terrain.h Makefile ../BB8Droid/include/BB8Autotune.h
 	@mkdir -p droids
-	$(CXX) $(PLUGCXX) $(PLUGFLAGS) -Iplugins/bb8 $(BB8SRC) -o $@
+	$(CXX) $(PLUGCXX) $(PLUGFLAGS) -Iplugins/bb8 -I../BB8Droid/include $(BB8SRC) -o $@
 
 droids/boxdroid.$(PLUGEXT): $(BOXSRC) plugins/boxdroid/BoxSim.h include/BBSimPlugin.h core/PluginSupport.h core/Terrain.h Makefile
 	@mkdir -p droids

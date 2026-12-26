@@ -9,9 +9,12 @@
 // 1800, drive_decel_max 4500, roll_shaper_t 2.0) they are noted in the help.
 #include "BB8Sim.h"
 #include "PluginSupport.h"
+#include "BB8Autotune.h"   // BBDroids BB8Droid: the firmware's autotune, plain C++
 
 #include <algorithm>
 #include <cstring>
+#include <deque>
+#include <memory>
 #include <string>
 
 using namespace simcore;
@@ -33,13 +36,124 @@ Params firmwareDefaults() {
     return p;
 }
 
+// The firmware's autotune (BB8Droid BB8Autotune), run against the simulation: it gets the sensor values at 50 Hz and
+// drives the droid (speed goal, roll goal) as it would on the droid; its trial and final values go into the
+// firmware parameters. AT_ALL runs drive loop, balance and roll one after the other.
+enum AutotuneRun { AT_OFF, AT_DRIVE, AT_BALANCE, AT_ROLL, AT_ALL };
+
+struct Autotune {
+    std::unique_ptr<BB8Autotune> at;
+    int run = AT_OFF;                 // what was asked for (AT_OFF: nothing running)
+    std::deque<BB8Autotune::Phase> todo;
+    BB8Autotune::Phase phase = BB8Autotune::IDLE;
+    double nextStep = 0, settleUntil = 0, t0 = 0;
+    double follow = 0.8;              // balance phase: share of the goal speed to keep (BB8Autotune::Limits::follow)
+    std::string status = "not run", last, result;
+    int savedMode = -1;               // the drive mode setting before the autotune (it runs in velocity mode)
+    BB8Autotune::Command cmd{0, 0};
+};
+Autotune* g_logTo = nullptr;   // the instance whose autotune is stepping (logging has no context pointer)
+double g_logT = 0;
+
 struct Instance {
+    Autotune tune;
     BB8Sim sim{firmwareDefaults()};
     double notSim[NUM_NOTSIM] = {0, 0, 90, 0, 100, 0, 0, 90, 1, 1, 0, 0};
     CallbackTerrain terrain;
     bool driveOn = true;
     double domeH = 0;   // dome rotation, degrees, + = to the left (cosmetic: the model has no dome spin)
 };
+
+const char* phaseName(BB8Autotune::Phase ph) {
+    switch(ph) {
+    case BB8Autotune::DRIVE_LOOP: return "drive loop"; case BB8Autotune::BALANCE: return "balance";
+    case BB8Autotune::ROLL: return "roll"; case BB8Autotune::DONE: return "done"; case BB8Autotune::ABORTED: return "aborted";
+    default: return "idle";
+    }
+}
+void autotuneLog(const char* line) {
+    if(!g_logTo) return;
+    printf("Autotune [%6.1f s] %s\n", g_logT, line);
+    fflush(stdout);
+    g_logTo->last = line;
+}
+BB8Autotune::Params tunedParams(const Params& p) {
+    return {float(p.driveSpeedKp), float(p.driveSpeedKi), float(p.balKp), float(p.balKd), float(p.driveAccelLimit),
+            float(p.driveDecelLimit), float(p.rollKp), float(p.rollKi), float(p.rollKd)};
+}
+void applyTuned(BB8Sim& sim, const BB8Autotune::Params& a) {
+    sim.p.driveSpeedKp = a.driveKp; sim.p.driveSpeedKi = a.driveKi; sim.p.balKp = a.balKp; sim.p.balKd = a.balKd;
+    sim.p.driveAccelLimit = a.accel; sim.p.driveDecelLimit = a.decel; sim.p.rollKp = a.rollKp; sim.p.rollKi = a.rollKi; sim.p.rollKd = a.rollKd;
+    sim.applyParams();
+}
+void autotuneRelease(Instance& in) {   // back to the remote / keyboard
+    in.sim.input.vel = 0; in.sim.input.roll = 0;
+    if(in.tune.savedMode >= 0) { in.sim.p.driveMode = bb8sim::DriveMode(in.tune.savedMode); in.tune.savedMode = -1; }
+    in.sim.input.driveOn = in.driveOn;
+}
+void autotuneStop(Instance& in, const char* why) {
+    Autotune& t = in.tune;
+    if(t.run == AT_OFF) return;
+    if(t.at && (t.phase == BB8Autotune::DRIVE_LOOP || t.phase == BB8Autotune::BALANCE || t.phase == BB8Autotune::ROLL)) t.status = why;
+    t.run = AT_OFF; t.todo.clear(); t.at.reset(); t.phase = BB8Autotune::IDLE;
+    autotuneRelease(in);
+}
+// next phase from the list: 2 s to settle first
+void autotuneNext(Instance& in) {
+    Autotune& t = in.tune;
+    if(t.todo.empty()) { t.run = AT_OFF; t.at.reset(); autotuneRelease(in); return; }
+    BB8Autotune::Phase ph = t.todo.front(); t.todo.pop_front();
+    in.sim.input.vel = in.sim.input.roll = 0;
+    in.sim.input.driveOn = true;
+    t.phase = ph; t.settleUntil = in.sim.t + 2.0; t.nextStep = t.settleUntil;
+    t.at.reset(new BB8Autotune(autotuneLog));
+    t.at->limits.follow = float(t.follow);
+    t.status = std::string(phaseName(ph)) + ": settling";
+}
+void autotuneStart(Instance& in, int run) {
+    autotuneStop(in, "stopped");
+    if(run <= AT_OFF || run > AT_ALL) return;
+    Autotune& t = in.tune;
+    t.run = run; t.t0 = in.sim.t; t.last.clear(); t.result.clear();
+    // velocity mode: the autotune commands speeds; auto position would move the droid between its trials
+    t.savedMode = in.sim.p.driveMode; in.sim.p.driveMode = bb8sim::MODE_VEL;
+    if(run == AT_DRIVE || run == AT_ALL) t.todo.push_back(BB8Autotune::DRIVE_LOOP);
+    if(run == AT_BALANCE || run == AT_ALL) t.todo.push_back(BB8Autotune::BALANCE);
+    if(run == AT_ROLL || run == AT_ALL) t.todo.push_back(BB8Autotune::ROLL);
+    printf("Autotune started (%s)\n", run == AT_ALL ? "all three phases" : phaseName(t.todo.front()));
+    autotuneNext(in);
+}
+// one 50 Hz step of the autotune
+void autotuneStep(Instance& in) {
+    Autotune& t = in.tune;
+    BB8Sim& d = in.sim;
+    if(!t.at) return;
+    if(t.at->phase() == BB8Autotune::IDLE) {   // settled: start the phase with the present values
+        t.at->start(t.phase, tunedParams(d.p));
+        t.status = std::string(phaseName(t.phase)) + ": running";
+    }
+    g_logTo = &t; g_logT = d.t - t.t0;
+    BB8Autotune::Sensors s{float(d.t), float(d.encSpeedFilt), float(d.encPos), float(d.pitchDeg()), float(d.leanDeg()),
+                           float(d.pwm), float(d.velRamped), float(d.rollLoad)};
+    t.cmd = t.at->step(s);
+    g_logTo = nullptr;
+    if(t.at->paramsChanged()) applyTuned(d, t.at->params());
+    d.input.vel = t.cmd.vel / d.p.driveSpeedMax;
+    d.input.roll = t.cmd.rollGoal / d.p.rollAngleMax;
+    BB8Autotune::Phase ph = t.at->phase();
+    if(ph == BB8Autotune::DONE || ph == BB8Autotune::ABORTED) {
+        const BB8Autotune::Params& r = t.at->params();
+        char b[200];
+        snprintf(b, sizeof b, "drive kp %.3f ki %.2f | bal kp %.1f kd %.2f | roll kp %.2f ki %.2f kd %.2f",
+                 r.driveKp, r.driveKi, r.balKp, r.balKd, r.rollKp, r.rollKi, r.rollKd);
+        t.result = b;
+        t.status = std::string(phaseName(t.phase)) + (ph == BB8Autotune::DONE ? ": done" : ": aborted");
+        printf("Autotune %s after %.1f s: %s\n", t.status.c_str(), d.t - t.t0, b);
+        fflush(stdout);
+        if(ph == BB8Autotune::ABORTED) t.todo.clear();
+        autotuneNext(in);
+    }
+}
 
 // ---- inputs: as the BB-8 browser simulation reads them from SimBridge (apps/SimBridge/src/SimBridgeCore.h):
 // vel -> drive, turn -> body lean, headP/headR -> dome pitch/roll (unscaled, +-1 = +-180 servo degrees, as in the
@@ -170,6 +284,18 @@ std::vector<Def> makeParams() {
                   BBSIM_CONTROL, BBSIM_CHOICE, 0, 2, 1, bb8sim::MODE_VEL, "Velocity|Position|Auto position", 1},
                  [](const Instance& s) { return double(s.sim.p.driveMode); },
                  [](Instance& s, double v) { int m = int(v); if(m >= 0 && m <= 2) s.sim.p.driveMode = bb8sim::DriveMode(m); }});
+    d.push_back({{"Drive", "autotune", "Autotune", "", "The firmware's autotune (BB8Droid BB8Autotune) against this simulation: drive loop (speed kp up "
+                  "to chatter, then ki), balance (kp / kd for the least swing at the chosen share of the goal speed), roll (kp / ki / kd for "
+                  "the fastest settling, standing). Drives the droid itself in velocity mode; results go into the parameters above. "
+                  "Reset starts it again, Off or drive off stops it. Progress on the console and in the readouts.",
+                  BBSIM_CONTROL, BBSIM_CHOICE, 0, 4, 1, AT_OFF, "Off|Drive loop|Balance|Roll|All three", 1},
+                 [](const Instance& s) { return double(s.tune.run); },
+                 [](Instance& s, double v) { int r = int(v); if(r == AT_OFF) autotuneStop(s, "stopped"); else if(r != s.tune.run) autotuneStart(s, r); }});
+    d.push_back({{"Drive", "autotune_speed", "Autotune: speed share", "", "Balance phase: the share of the goal speed BB-8 must still reach. "
+                  "The balance kp trades swing for speed (more kp: less swing, but the balance loop holds BB-8 back more)",
+                  BBSIM_CONTROL, BBSIM_FLOAT, 0.5, 0.98, 0.01, 0.8, nullptr, 1},
+                 [](const Instance& s) { return s.tune.follow; },
+                 [](Instance& s, double v) { s.tune.follow = v; if(s.tune.at) s.tune.at->limits.follow = float(v); }});
 
     // ---- physics (private to the simulator)
     static std::string groundChoices;
@@ -292,11 +418,15 @@ Instance* I(BBSimInstance* s) { return reinterpret_cast<Instance*>(s); }
 
 BBSimInstance* create() { return reinterpret_cast<BBSimInstance*>(new Instance); }
 void destroy(BBSimInstance* s) { delete I(s); }
+// A running (requested) autotune starts again from the beginning; Off stops it
 void reset(BBSimInstance* s) {
     Instance& in = *I(s);
+    int run = in.tune.run;
+    autotuneStop(in, "restarted (reset)");
     in.sim.reset();
     in.sim.input.driveOn = in.driveOn;
     in.domeH = 0;
+    if(run != AT_OFF) autotuneStart(in, run);
 }
 double getParam(BBSimInstance* s, int i) { return i >= 0 && i < (int)params().size() ? params()[i].get(*I(s)) : 0; }
 void setParam(BBSimInstance* s, int i, double v) { if(i >= 0 && i < (int)params().size()) params()[i].set(*I(s), v); }
@@ -307,18 +437,40 @@ void setParam(BBSimInstance* s, int i, double v) { if(i >= 0 && i < (int)params(
 void setInputs(BBSimInstance* s, const double* v, int remote) {
     Instance& st = *I(s);
     bb8sim::Input& in = st.sim.input;
-    in.vel = clamp1(v[IN_VEL]); in.roll = clamp1(v[IN_TURN]);
+    if(st.tune.run == AT_OFF) { in.vel = clamp1(v[IN_VEL]); in.roll = clamp1(v[IN_TURN]); }   // else the autotune drives
     in.headP = -clamp1(v[IN_HEADP]) * 180; in.headR = -clamp1(v[IN_HEADR]) * 180;
     in.headHeld = remote != 0;
     st.domeH = -clamp1(v[IN_HEADH]) * 180;
 }
-void setDriveOn(BBSimInstance* s, int on) { I(s)->driveOn = on != 0; I(s)->sim.input.driveOn = on != 0; }
+void setDriveOn(BBSimInstance* s, int on) {
+    Instance& in = *I(s);
+    in.driveOn = on != 0;
+    if(!on) autotuneStop(in, "stopped (drive off)");
+    in.sim.input.driveOn = on != 0;
+}
 void setTerrain(BBSimInstance* s, BBSimGradientFn fn, void* ctx) {
     Instance& in = *I(s);
     in.terrain.fn = fn; in.terrain.ctx = ctx;
     in.sim.terrain = fn ? &in.terrain : nullptr;
 }
-void advance(BBSimInstance* s, double dt) { I(s)->sim.advance(dt); }
+// With the autotune running: in pieces of whole milliseconds, stepping it every 20 ms of simulated time
+void advance(BBSimInstance* s, double dt) {
+    Instance& in = *I(s);
+    long ms = lround(dt * 1000);
+    while(ms > 0) {
+        Autotune& t = in.tune;
+        if(t.run == AT_OFF) { in.sim.advance(ms * 0.001); return; }
+        long toStep = std::max(0L, (long)lround((t.nextStep - in.sim.t) * 1000));
+        if(toStep == 0) {
+            if(in.sim.t >= t.settleUntil - 1e-9) autotuneStep(in);
+            t.nextStep += 0.02;
+            continue;
+        }
+        long n = std::min(ms, toStep);
+        in.sim.advance(n * 0.001);
+        ms -= n;
+    }
+}
 
 void getState(BBSimInstance* s, BBSimState* o) {
     const BB8Sim& d = I(s)->sim;
@@ -348,6 +500,9 @@ int readout(BBSimInstance* s, int i, const char** label, char* b, int n) {
     case 7: *label = "Dome magnets"; snprintf(b, n, "%.0f %% of hold (peak %.0f %%)", d.shearUse * 100, d.shearPeak * 100); return 1;
     case 8: *label = "PWM"; snprintf(b, n, "%.0f", d.pwm); return 1;
     case 9: *label = "Yaw rate"; snprintf(b, n, "%.0f deg/s", d.psiDot * R2D); return 1;
+    case 10: *label = "Autotune"; snprintf(b, n, "%s", I(s)->tune.status.c_str()); return 1;
+    case 11: *label = "  last"; snprintf(b, n, "%s", I(s)->tune.last.empty() ? "-" : I(s)->tune.last.c_str()); return 1;
+    case 12: *label = "  result"; snprintf(b, n, "%s", I(s)->tune.result.empty() ? "-" : I(s)->tune.result.c_str()); return 1;
     }
     return 0;
 }
