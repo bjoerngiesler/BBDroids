@@ -3,6 +3,16 @@
 
 #include <math.h>
 
+// BALANCE_FF (lean feedforward, S-curve) needs both in the controller, which BB-8's firmware doesn't have yet: built
+// only off the droid (simulator) unless BB8AUTOTUNE_FF=1. Costs about 8 KB.
+#if !defined(BB8AUTOTUNE_FF)
+#if defined(ARDUINO)
+#define BB8AUTOTUNE_FF 0
+#else
+#define BB8AUTOTUNE_FF 1
+#endif
+#endif
+
 // Autotune for BB-8's drive and roll. Plain C++, no Arduino: the same code runs against the simulator on a computer
 // (BBDroids Simulator, BB-8 plugin). The droid calls step() at 50 Hz in velocity mode and carries out the returned
 // command (a speed goal and a roll goal); no recorded logs, only running statistics, so it fits the SAMD21.
@@ -14,11 +24,19 @@
 //  BALANCE  a coordinate search over balance kp / kd at the present speed ramp for the least swing after the ramps,
 //           as long as BB-8 reaches limits.follow of the goal speed (the balance kp trades one for the other, so this
 //           share is the caller's choice) and stays within the lean, rocking and chatter limits. The ramp itself stays:
-//           BB-8 reaches about the same acceleration whatever the ramp (the balance loop fights the lean), a faster ramp
-//           only runs away from it, so its setting is a matter of taste, not of tuning.
+//           without feedforward BB-8 saturates at about 0.6 m/s^2 over the ground whatever the ramp (the balance loop
+//           fights the lean; simulator), a faster ramp mostly adds swing. BALANCE_FF tunes the ramp too.
 //
 // The balance and roll searches score each trial by its goal (swing, settling time) plus a penalty for every limit it
 // breaks, so they also work their way back from values outside the limits; only a result within them is kept.
+//  BALANCE_FF  with lean feedforward (balance goal += ffAccel * ramp acceleration + ffSpeed * ramp speed) and an
+//           S-curve (jerk) on the ramp. First fits the lean from trials at a constant ramp (lean = ka * a + kv * v, a
+//           and v over the ground), then raises the ramp level by level and tries balance kp / kd and the jerk at each,
+//           for the least swing within the speed share, lean, chatter and dome load limits, as long as the droid
+//           follows the ramp. With the feedforward the balance loop no longer holds BB-8 back, so the ramp means
+//           something again; the dome's magnets are what limits it (estimated from the encoder, gyro, IMU pitch and
+//           dome pitch: (a * cos h + L * h'')/g - sin h, h the dome's tilt; the simulator's true value is up to ~10 %
+//           higher).
 //  ROLL     standing still: roll steps of +-ROLL_STEP deg. A coordinate search over roll kp / ki / kd for the
 //           shortest settling time, within the overshoot, servo load and residual oscillation limits. Each round also
 //           tries all three gains x 0.6, the way out of an oscillation.
@@ -27,14 +45,17 @@
 // too far from its start. The new values are only proposals: the caller decides whether to keep and store them.
 class BB8Autotune {
 public:
-  enum Phase { IDLE, DRIVE_LOOP, BALANCE, ROLL, DONE, ABORTED };
+  enum Phase { IDLE, DRIVE_LOOP, BALANCE, ROLL, BALANCE_FF, DONE, ABORTED };
 
   //! Sensor values at each step. speed: drive encoder speed (mm/s, filtered), pos: drive encoder position (mm),
   //! pitch / roll: IMU (deg), pwm: drive motor -255..255, rampVel: the ramped speed setpoint (mm/s),
-  //! rollLoad: roll servo load, 0..1 of its stall torque
-  struct Sensors { float t, speed, pos, pitch, roll, pwm, rampVel, rollLoad; };
-  //! The parameters it tunes. Units as in BB8Config.h. decel 0: same as accel.
-  struct Params { float driveKp, driveKi, balKp, balKd, accel, decel, rollKp, rollKi, rollKd; };
+  //! rollLoad: roll servo load, 0..1 of its stall torque. Only BALANCE_FF needs the last three: rampAcc: the ramp's
+  //! acceleration (mm/s^2), pitchRate: gyro (deg/s, sign of d(pitch)/dt), domePitch: the dome's tilt relative to the
+  //! body around the sphere centre (deg, the dome's tilt from vertical is pitch + domePitch)
+  struct Sensors { float t, speed, pos, pitch, roll, pwm, rampVel, rollLoad, rampAcc, pitchRate, domePitch; };
+  //! The parameters it tunes. Units as in BB8Config.h. decel 0: same as accel. ffAccel: deg per m/s^2, ffSpeed: deg
+  //! per m/s, jerk: mm/s^3 (0 = no S-curve); only BALANCE_FF changes these three.
+  struct Params { float driveKp, driveKi, balKp, balKd, accel, decel, rollKp, rollKi, rollKd, ffAccel, ffSpeed, jerk; };
   //! What to drive: speed goal (mm/s, velocity mode) and roll goal (deg, + = the IMU's roll grows)
   struct Command { float vel, rollGoal; };
   struct Limits {
@@ -52,7 +73,11 @@ public:
     float rollOvershoot = 0.15f;// share of the roll step
     float rollLoad = 0.6f;      // of the roll servo's stall torque
     float rollResidual = 0.3f;  // deg rms of the roll error in the last 0.8 s of each hold
-    float abortPitch = 35.0f;   // deg from rest: abort at once
+    float leanFF = 28.0f;       // BALANCE_FF: deg pitch from rest (with the feedforward BB-8 leans more to accelerate)
+    float domeLoad = 0.6f;      // BALANCE_FF: dome magnet load estimate, in g (tangential force / dome shell weight).
+                                // Simulator: the magnets hold 1.2 g, so 0.6 is half of it (the estimate reads low)
+    float rampFollow = 0.6f;    // BALANCE_FF: the acceleration reached must be this share of the ramp's
+    float abortPitch = 38.0f;   // deg from rest: abort at once
     float abortRoll = 25.0f;    // deg: abort at once
     float abortDistance = 1500; // mm from the start: abort at once (roll phase: a third of it)
   };
@@ -60,7 +85,9 @@ public:
   static constexpr float BALANCE_V = 600;    // mm/s, balance trials
   static constexpr float ROLL_STEP = 8;      // deg
 
-  explicit BB8Autotune(void (*log)(const char*) = nullptr): log_(log) {}
+  //! radius: the sphere's (mm), domeL: the dome shell's centre of mass above the sphere centre (mm)
+  explicit BB8Autotune(void (*log)(const char*) = nullptr, float radius = 254, float domeL = 307):
+    log_(log), radius_(radius), domeL_(domeL) {}
 
   Limits limits;
 
@@ -85,7 +112,9 @@ protected:
     float lean = 0, swing = 0, rampStill = 0, wMin = 0, wMax = 0, follow = 1; bool inWindow = false, rampMoving = false;
     float lastRamp = 0, lastMove = -10;
     float folSum = 0; int folN = 0;   // speed over the last 0.5 s of the first leg
-    float c20 = -1, c60 = -1;   // when the speed crossed 20 / 60 % of the first leg's goal (s into the leg)
+    float c20 = -1, c60 = -1;
+    // dome load estimate (BALANCE_FF)
+    float vgPrev = 0, aF = 0, hPrev = 0, hdF = 0, hdPrev = 0, hddF = 0, domeLoad = 0; int domeN = 0;   // when the speed crossed 20 / 60 % of the first leg's goal (s into the leg)
     float reached() const { return (c20 >= 0 && c60 > c20) ? 0.4f * fabsf(seg[1].vel) / (c60 - c20) : 0; }
     // roll metrics
     float over = 0, settle = 0, resSum = 0, load = 0; int resN = 0; bool unsettled = false;
@@ -116,6 +145,8 @@ protected:
   static bool same(const Params& a, const Params& b) {
     return fabsf(a.rollKp - b.rollKp) < 1e-4f && fabsf(a.rollKi - b.rollKi) < 1e-4f && fabsf(a.rollKd - b.rollKd) < 1e-4f; }
   Command rollRoundDone();     // after the last candidate of a round
+  Command stepBalanceFF(const Sensors& s);
+  float vGround(const Sensors& s) const { return s.speed - radius_ * s.pitchRate * 0.017453293f; }   // mm/s
   bool rollOK() const;
   float rollScore() const;     // settling time + penalties
   float balScore() const;      // swing + penalties
@@ -124,6 +155,11 @@ protected:
   static float over(float v, float lim) { return v > lim ? (v - lim) / lim : 0; }
 
   void (*log_)(const char*);
+  float radius_, domeL_;
+  // BALANCE_FF: lean fit sums (y = ka * a + kv * v) and the level search
+  float sAA_ = 0, sAV_ = 0, sVV_ = 0, sAY_ = 0, sVY_ = 0, fitAF_ = 0, fitVPrev_ = 0; bool fitPrevOK_ = false;
+  int phaseKind_ = 0; float phaseStart_ = 0;
+  int ffLevel_ = 0, ffCand_ = 0; Params ffBest_{}, ffLevelBest_{}; float ffBestSwing_ = 0, ffLevelReached_ = 0; bool ffLevelFound_ = false;
   Phase phase_ = IDLE;
   int stage_ = 0;
   float stageT0_ = 0;

@@ -24,7 +24,8 @@ void BB8Autotune::start(Phase phase, const Params& current) {
   swingLimit_ = limits.swing;
   const char* names[] = {"", "DRIVE_LOOP: on the ground, about 1.5 m free in front and behind, E-stop in hand",
                          "BALANCE: on the ground, about 2 m free in front and behind, E-stop in hand",
-                         "ROLL: on the ground, standing; it leans left and right", "", ""};
+                         "ROLL: on the ground, standing; it leans left and right",
+                         "BALANCE_FF: on the ground, about 2 m free in front and behind, E-stop in hand", "", ""};
   say("Autotune %s", names[phase]);
 }
 
@@ -44,6 +45,9 @@ BB8Autotune::Command BB8Autotune::step(const Sensors& s) {
   case DRIVE_LOOP: return stepDriveLoop(s);
   case BALANCE: return stepBalance(s);
   case ROLL: return stepRoll(s);
+#if BB8AUTOTUNE_FF
+  case BALANCE_FF: return stepBalanceFF(s);
+#endif
   default: return hold();
   }
 }
@@ -65,6 +69,7 @@ void BB8Autotune::beginDriveTrial(const Sensors& s, float v, float legT, float r
   tr_.seg[0] = {0.5f, 0, 0}; tr_.seg[1] = {legT, v, 0}; tr_.seg[2] = {restT, 0, 0};
   tr_.seg[3] = {legT, -v, 0}; tr_.seg[4] = {restT, 0, 0}; tr_.n = 5;
   tr_.t0 = tr_.segT0 = s.t; tr_.active = true; tr_.lastRamp = s.rampVel; tr_.pwmPrev = s.pwm;
+  tr_.vgPrev = vGround(s); tr_.hPrev = (s.pitch + s.domePitch) * 0.017453293f;
   hp_.init(1.5f, DT);
 }
 
@@ -142,11 +147,21 @@ BB8Autotune::Command BB8Autotune::runTrial(const Sensors& s, bool& done, bool& a
       }
     }
     if(t.cur == 1 && g.vel != 0) {   // first leg: acceleration reached
-      float share = s.speed / g.vel;
+      float share = vGround(s) / g.vel;   // over the ground: the encoder turns with the pendulum, which leans while accelerating
       if(t.c20 < 0 && share >= 0.2f) t.c20 = inSeg;
       if(t.c60 < 0 && share >= 0.6f) t.c60 = inSeg;
       if(inSeg >= g.dur - 0.5f) { t.folSum += s.speed; t.folN++; }
     }
+#if BB8AUTOTUNE_FF
+    {   // dome magnet load estimate, in g: (a * cos h + L * h'')/g - sin h; a over the ground, 10 Hz low-passes
+      const float KF = 0.715f;   // 1 - exp(-2 pi 10 Hz DT)
+      float vg = vGround(s), h = (s.pitch + s.domePitch) * 0.017453293f;
+      t.aF += ((vg - t.vgPrev) / DT / 1000 - t.aF) * KF; t.vgPrev = vg;
+      t.hdF += ((h - t.hPrev) / DT - t.hdF) * KF; t.hPrev = h;
+      t.hddF += ((t.hdF - t.hdPrev) / DT - t.hddF) * KF; t.hdPrev = t.hdF;
+      if(++t.domeN > 5) t.domeLoad = fmaxf(t.domeLoad, fabsf((t.aF * cosf(h) + domeL_ / 1000 * t.hddF) / 9.81f - sinf(h)));
+    }
+#endif
     float hf = hp_.f(s.pitch);
     if(tt - t.lastMove > 0.5f && tt > 1.0f) {   // the speed should be steady
       float dp = s.pwm - t.pwmPrev;
@@ -373,3 +388,104 @@ BB8Autotune::Command BB8Autotune::rollRoundDone() {
   finish("ROLL");
   return hold();
 }
+
+#if BB8AUTOTUNE_FF
+// ---- BALANCE_FF: lean fit, then ramp levels with the feedforward, balance kp / kd and jerk at each
+
+static const float FF_LEVELS[] = {800, 1200, 1600, 2000, 2500, 3000};   // mm/s^2
+static const int FF_NUM_LEVELS = sizeof(FF_LEVELS) / sizeof(FF_LEVELS[0]);
+static const float FF_JERK_PER_ACCEL = 4;   // 1/s, the S-curve to start from: 0.25 s to full acceleration
+
+BB8Autotune::Command BB8Autotune::stepBalanceFF(const Sensors& s) {
+  bool done, aborted;
+  switch(stage_) {
+  case 0:
+    if(!standStill(s, 1.5f)) return hold();
+    stage_ = 1;
+    return hold();
+  case 1: {   // the fit: a constant ramp of 500 mm/s^2 both ways, no S-curve, no feedforward
+    Params np = p_; np.accel = np.decel = 500; np.jerk = 0; np.ffAccel = np.ffSpeed = 0; setParams(np);
+    sAA_ = sAV_ = sVV_ = sAY_ = sVY_ = 0; fitAF_ = 0; fitPrevOK_ = false; phaseKind_ = 0; phaseStart_ = 0;
+    beginDriveTrial(s, BALANCE_V, 2.0f, 2.5f);
+    stage_ = 2;
+  }
+  // fall through
+  case 2: {
+    Command c = runTrial(s, done, aborted);
+    if(aborted) return abort("pitch, distance or roll beyond the limit", s);
+    // Speed and acceleration over the ground (the encoder turns with the pendulum); acceleration ~3 Hz low-pass.
+    // Only from 0.3 s into each ramp or cruise: the lean needs that long to follow.
+    float vg = vGround(s) / 1000;
+    if(fitPrevOK_) fitAF_ += ((vg - fitVPrev_) / DT - fitAF_) * 0.3f;
+    fitVPrev_ = vg; fitPrevOK_ = true;
+    int kind = fabsf(s.rampAcc) > 1.0f ? 2 : (fabsf(s.rampVel) > 0.9f * BALANCE_V ? 1 : 0);
+    float tt = s.t - tr_.t0;
+    if(kind != phaseKind_) { phaseKind_ = kind; phaseStart_ = tt; }
+    if(kind != 0 && tt - phaseStart_ > 0.3f) {
+      float y = s.pitch - rest_, a = fitAF_;
+      sAA_ += a * a; sAV_ += a * vg; sVV_ += vg * vg; sAY_ += a * y; sVY_ += vg * y;
+    }
+    if(!done) return c;
+    float det = sAA_ * sVV_ - sAV_ * sAV_;
+    if(sAA_ < 1e-3f || sVV_ < 1e-3f || fabsf(det) < 1e-6f) return abort("lean fit: not enough driving", s);
+    float ka = (sAY_ * sVV_ - sVY_ * sAV_) / det, kv = (sVY_ * sAA_ - sAY_ * sAV_) / det;
+    say("Lean fit: %.1f deg per m/s^2, %.1f deg per m/s", ka, kv);
+    ffBest_ = good_; ffBest_.ffAccel = ka; ffBest_.ffSpeed = kv;
+    ffBest_.jerk = FF_JERK_PER_ACCEL * FF_LEVELS[0];
+    ffLevel_ = 0; ffCand_ = 0; ffLevelFound_ = false;
+    stage_ = 3;
+    return hold();
+  }
+  case 3: {   // the next candidate at this level
+    Params np = ffBest_;
+    float jr = ffBest_.accel > 0 && ffBest_.jerk > 0 ? ffBest_.jerk / ffBest_.accel : FF_JERK_PER_ACCEL;
+    np.accel = np.decel = FF_LEVELS[ffLevel_];
+    switch(ffCand_) {
+    case 1: np.balKp *= 1.25f; break;
+    case 2: np.balKp /= 1.25f; break;
+    case 3: np.balKd += 0.2f; break;
+    case 4: if(np.balKd < 0.2f) { ffCand_++; return hold(); } np.balKd -= 0.2f; break;
+    case 5: jr *= 1.5f; break;
+    case 6: jr /= 1.5f; break;
+    default: break;
+    }
+    np.jerk = jr * np.accel;
+    setParams(np);
+    beginDriveTrial(s, BALANCE_V, 2.0f, 2.5f);
+    stage_ = 4;
+  }
+  // fall through
+  case 4: {
+    Command c = runTrial(s, done, aborted);
+    if(aborted) return abort("pitch, distance or roll beyond the limit", s);
+    if(!done) return c;
+    float hf = tr_.hfN ? sqrtf(tr_.hfSum / tr_.hfN) : 0, reached = tr_.reached();
+    bool ok = driveCalm() && tr_.lean <= limits.leanFF && tr_.follow >= limits.follow && tr_.domeLoad <= limits.domeLoad;
+    say("accel %4.0f jerk %5.0f bal kp %.1f kd %.2f: reaches %.0f mm/s^2, swing %.1f deg, lean %.1f deg, %.0f %% of the speed, "
+        "dome load %.2f g, rocking %.2f -> %s", p_.accel, p_.jerk, p_.balKp, p_.balKd, reached, tr_.swing, tr_.lean,
+        tr_.follow * 100, tr_.domeLoad, hf, ok ? "ok" : "no");
+    if(ok && (!ffLevelFound_ || tr_.swing < ffBestSwing_)) {
+      ffLevelFound_ = true; ffBestSwing_ = tr_.swing; ffLevelBest_ = p_; ffLevelReached_ = reached;
+    }
+    if(++ffCand_ < 7) { stage_ = 3; return hold(); }
+    // level done: on while some candidate is within the limits and the droid follows the ramp
+    bool follows = ffLevelFound_ && ffLevelReached_ >= limits.rampFollow * FF_LEVELS[ffLevel_];
+    if(follows) { ffBest_ = ffLevelBest_; good_ = ffLevelBest_; }
+    if(!follows || ffLevel_ + 1 >= FF_NUM_LEVELS) {
+      if(!ffLevelFound_) say("accel %.0f: no candidate within the limits", FF_LEVELS[ffLevel_]);
+      else if(!follows) say("accel %.0f: reaches only %.0f mm/s^2, behind the ramp", FF_LEVELS[ffLevel_], ffLevelReached_);
+      setParams(good_);
+      if(ffLevel_ == 0 && !follows) say("Balance with feedforward: nothing within the limits, values unchanged");
+      else say("Balance with feedforward result: accel %.0f, jerk %.0f, kp %.1f, kd %.2f, feedforward %.1f deg per m/s^2, %.1f deg per m/s",
+               good_.accel, good_.jerk, good_.balKp, good_.balKd, good_.ffAccel, good_.ffSpeed);
+      finish("BALANCE_FF");
+      return hold();
+    }
+    ffLevel_++; ffCand_ = 0; ffLevelFound_ = false;
+    stage_ = 3;
+    return hold();
+  }
+  }
+  return hold();
+}
+#endif // BB8AUTOTUNE_FF
