@@ -2,9 +2,13 @@
 // (NewDODroid), and its telemetry channels in the convention of the D-O model (apps/models/DO/model.urdf) and
 // ROS REP-103: x forward, y left, z up, angles counter-clockwise about the axis, radians, metres.
 #include "DOSim.h"
+#include "DOAutotune.h"   // BBDroids DODroid: the firmware's autotune, plain C++
 #include "PluginSupport.h"
 
 #include <algorithm>
+#include <cstdio>
+#include <deque>
+#include <memory>
 #include <cstring>
 #include <string>
 
@@ -32,13 +36,128 @@ struct Head {
     double cwDist = 0.1;     // m, its centre of mass below the axle
 };
 
+// The firmware's autotune (DODroid DOAutotune), run against the simulation: it gets the sensor values at 50 Hz and
+// drives the droid (PWM or speed goal) as it would on the droid; its trial and final values go into the
+// firmware parameters. AT_ALL runs station, wheel loop and balance one after the other.
+enum AutotuneRun { AT_OFF, AT_STATION, AT_WHEELS, AT_BALANCE, AT_ALL };
+static const double TICKS_PER_MM = 979.2 * (97.0 / 18.0) / 722.566;   // the firmware's encoder gain
+static const double WHEEL_RADIUS = 722.566 / (2 * M_PI);              // mm, the firmware's
+
+struct Autotune {
+    std::unique_ptr<DOAutotune> at;
+    int run = AT_OFF;                 // what was asked for (AT_OFF: nothing running)
+    std::deque<DOAutotune::Phase> todo;
+    DOAutotune::Phase phase = DOAutotune::IDLE;
+    double nextStep = 0, settleUntil = 0, t0 = 0;
+    std::string status = "not run", last, result;
+    int savedMode = -1;               // the drive mode setting before the autotune (it runs in velocity mode)
+    DOAutotune::Command cmd{DOAutotune::Command::DRIVE, 0, 0, 0};
+};
+static Autotune* g_logTo = nullptr;   // the instance whose autotune is stepping (logging has no context pointer)
+static double g_logT = 0;
+
 struct Instance {
     DOSim sim;
     Head head;
+    Autotune tune;
     double notSim[NUM_NOTSIM] = {0, 0, 0, 0, 0, -45, 0.05, 0.5};
     CallbackTerrain terrain;
     bool driveOn = true;
 };
+
+static const char* phaseName(DOAutotune::Phase ph) {
+    switch(ph) {
+    case DOAutotune::STATION: return "station"; case DOAutotune::GROUND_WHEELS: return "wheel loop";
+    case DOAutotune::BALANCE: return "balance"; case DOAutotune::DONE: return "done"; case DOAutotune::ABORTED: return "aborted";
+    default: return "idle";
+    }
+}
+static void autotuneLog(const char* line) {
+    if(!g_logTo) return;
+    char b[300]; snprintf(b, sizeof b, "[%6.1f s] %s", g_logT, line);
+    printf("Autotune %s\n", b);
+    fflush(stdout);
+    g_logTo->last = line;
+}
+static DOAutotune::Params tunedParams(const Params& p) {
+    return {float(p.wheelKp), float(p.wheelKi), float(p.balKp), float(p.balKd), float(p.ffAccel), float(p.ffSpeed), float(p.accel), float(p.jerk)};
+}
+static void applyTuned(DOSim& sim, const DOAutotune::Params& a) {
+    sim.p.wheelKp = a.wheelKp; sim.p.wheelKi = a.wheelKi; sim.p.balKp = a.balKp; sim.p.balKd = a.balKd;
+    sim.p.ffAccel = a.ffAccel; sim.p.ffSpeed = a.ffSpeed; sim.p.accel = a.accel; sim.p.jerk = a.jerk;
+    sim.applyParams();
+}
+static void autotuneRelease(Instance& in) {   // back to the remote / keyboard
+    in.sim.pwmOverride = false; in.sim.p.station = false; in.sim.input.vel = 0; in.sim.input.rot = 0;
+    if(in.tune.savedMode >= 0) { in.sim.p.driveMode = dosim::ModeSetting(in.tune.savedMode); in.tune.savedMode = -1; }
+    in.sim.input.driveOn = in.driveOn;
+}
+static void autotuneStop(Instance& in, const char* why) {
+    Autotune& t = in.tune;
+    if(t.run == AT_OFF) return;
+    if(t.at && (t.phase == DOAutotune::STATION || t.phase == DOAutotune::GROUND_WHEELS || t.phase == DOAutotune::BALANCE)) t.status = why;
+    t.run = AT_OFF; t.todo.clear(); t.at.reset(); t.phase = DOAutotune::IDLE;
+    autotuneRelease(in);
+}
+// next phase from the list: 2 s to settle first (into or out of the station)
+static void autotuneNext(Instance& in) {
+    Autotune& t = in.tune;
+    if(t.todo.empty()) { t.run = AT_OFF; t.at.reset(); autotuneRelease(in); return; }
+    DOAutotune::Phase ph = t.todo.front(); t.todo.pop_front();
+    in.sim.pwmOverride = false; in.sim.input.vel = in.sim.input.rot = 0;
+    // out of the station onto the ground: as the builder would set it down -- standing, wheels still, back at the start
+    // (the parameters stay; the relay test leaves the wheels spinning)
+    if(in.sim.p.station && ph != DOAutotune::STATION) { in.sim.p.station = false; double tNow = in.sim.t; in.sim.reset(); in.sim.t = tNow; }
+    in.sim.p.station = ph == DOAutotune::STATION;
+    in.sim.input.driveOn = true;
+    t.phase = ph; t.settleUntil = in.sim.t + 2.0; t.nextStep = t.settleUntil;
+    t.at.reset(new DOAutotune(float(TICKS_PER_MM), float(WHEEL_RADIUS), autotuneLog));
+    t.status = std::string(phaseName(ph)) + ": settling";
+}
+static void autotuneStart(Instance& in, int run) {
+    autotuneStop(in, "stopped");
+    if(run <= AT_OFF || run > AT_ALL) return;
+    Autotune& t = in.tune;
+    t.run = run; t.t0 = in.sim.t; t.last.clear(); t.result.clear();
+    // velocity mode: the autotune commands speeds; auto position would move the droid between its trials
+    t.savedMode = in.sim.p.driveMode; in.sim.p.driveMode = dosim::SET_VEL;
+    if(run == AT_STATION || run == AT_ALL) t.todo.push_back(DOAutotune::STATION);
+    if(run == AT_WHEELS || run == AT_ALL) t.todo.push_back(DOAutotune::GROUND_WHEELS);
+    if(run == AT_BALANCE || run == AT_ALL) t.todo.push_back(DOAutotune::BALANCE);
+    printf("Autotune started (%s)\n", run == AT_ALL ? "all three phases" : phaseName(t.todo.front()));
+    autotuneNext(in);
+}
+// one 50 Hz step of the autotune
+static void autotuneStep(Instance& in) {
+    Autotune& t = in.tune;
+    DOSim& d = in.sim;
+    if(!t.at) return;
+    if(t.at->phase() == DOAutotune::IDLE) {   // settled: start the phase with the present values
+        t.at->start(t.phase, tunedParams(d.p));
+        t.status = std::string(phaseName(t.phase)) + ": running";
+    }
+    g_logTo = &t; g_logT = d.t - t.t0;
+    DOAutotune::Sensors s{float(d.t), float(d.encSpeedL()), float(d.encSpeedR()), float(d.encPosL()), float(d.encPosR()),
+                          float(d.pitchDeg()), float(d.pitchRateDeg()), float(d.pwmL), float(d.pwmR), float(d.curVel), float(d.curAcc)};
+    t.cmd = t.at->step(s);
+    g_logTo = nullptr;
+    if(t.at->paramsChanged()) applyTuned(d, t.at->params());
+    if(t.cmd.kind == DOAutotune::Command::PWM) { d.pwmOverride = true; d.pwmOverL = t.cmd.pwmL; d.pwmOverR = t.cmd.pwmR; }
+    else { d.pwmOverride = false; d.input.vel = t.cmd.vel / (d.p.maxSpeed * d.p.speedAxisGain); d.input.rot = 0; }
+    DOAutotune::Phase ph = t.at->phase();
+    if(ph == DOAutotune::DONE || ph == DOAutotune::ABORTED) {
+        const DOAutotune::Params& r = t.at->params();
+        char b[200];
+        snprintf(b, sizeof b, "wheel kp %.3f ki %.2f | bal kp %.1f kd %.1f | ff %.1f / %.1f | accel %.0f jerk %.0f",
+                 r.wheelKp, r.wheelKi, r.balKp, r.balKd, r.ffAccel, r.ffSpeed, r.accel, r.jerk);
+        t.result = b;
+        t.status = std::string(phaseName(t.phase)) + (ph == DOAutotune::DONE ? ": done" : ": aborted");
+        printf("Autotune %s after %.1f s: %s\n", t.status.c_str(), d.t - t.t0, b);
+        fflush(stdout);
+        if(ph == DOAutotune::ABORTED) t.todo.clear();
+        autotuneNext(in);
+    }
+}
 
 // ---- inputs: those of NewDODroid (DODroid.cpp), same order, default axis layout (BBRTypes.h); the secondary
 // (right) remote's axes are + 19. As SimBridge (apps/SimBridge/src/SimBridgeCore.h).
@@ -158,6 +277,12 @@ std::vector<Def> makeParams() {
                   BBSIM_CONTROL, BBSIM_CHOICE, 0, 2, 1, dosim::SET_AUTOPOS, "Velocity|Position|Auto position", 1},
                  [](const Instance& s) { return double(s.sim.p.driveMode); },
                  [](Instance& s, double v) { int m = int(v); if(m >= 0 && m <= 2) s.sim.p.driveMode = dosim::ModeSetting(m); }});
+    d.push_back({{"Drive", "autotune", "Autotune", "", "The firmware's autotune (DODroid DOAutotune) against this simulation: station (body held, "
+                  "wheels free), wheel loop and balance on the ground, or all three. It drives the droid itself; the values it finds go "
+                  "into the droid parameters. The panel shows its progress, the console its log. Reset starts it again, Off or drive off stops it",
+                  BBSIM_CONTROL, BBSIM_CHOICE, 0, 4, 1, AT_OFF, "Off|Station (wheels free)|Ground: wheel loop|Ground: balance|All three", 1},
+                 [](const Instance& s) { return double(s.tune.run); },
+                 [](Instance& s, double v) { int r = int(v); if(r == AT_OFF) autotuneStop(s, "stopped"); else if(r != s.tune.run) autotuneStart(s, r); }});
 
     // ---- physics (private to the simulator)
     std::string grounds;
@@ -210,6 +335,7 @@ std::vector<Def> makeParams() {
         phys("Motors and servo", "servoZeta", "Servo position loop damping", &P::servoZeta, 0.1, 2, 0.05, ""),
         phys("Motors and servo", "headServoSpeed", "Head servo speed (0 = no servo model)", &P::headServoSpeed, 0, 1000, 10, "deg/s"),
         phys("Motors and servo", "headServoF", "Head servo bandwidth", &P::headServoF, 0.5, 20, 0.5, "Hz"),
+        phys("Motors and servo", "motorStiction", "Motor and gear static friction per side (0 = none)", &P::motorStiction, 0, 1, 0.01, "Nm"),
         phys("Sensors", "imuPitchSign", "IMU pitch sign (+1 = nose down positive)", &P::imuPitchSign, -1, 1, 2, ""),
         phys("Sensors", "neckServoSign", "Neck servo sign (+1 = positive is backward)", &P::neckServoSign, -1, 1, 2, ""),
         phys("Sensors", "pitchAtRest", "Pitch at rest (calibration)", &P::pitchAtRest, -10, 10, 0.1, "deg"),
@@ -287,10 +413,14 @@ static void applyHead(Instance& s) {
     s.sim.applyParams();
 }
 
+// A running (requested) autotune starts again from the beginning; Off stops it
 void reset(BBSimInstance* s) {
     Instance& in = *I(s);
+    int run = in.tune.run;
+    autotuneStop(in, "restarted (reset)");
     in.sim.reset();
     in.sim.input.driveOn = in.driveOn;
+    if(run != AT_OFF) autotuneStart(in, run);
 }
 double getParam(BBSimInstance* s, int i) { return i >= 0 && i < (int)params().size() ? params()[i].get(*I(s)) : 0; }
 void setParam(BBSimInstance* s, int i, double v) { if(i >= 0 && i < (int)params().size()) params()[i].set(*I(s), v); }
@@ -298,16 +428,42 @@ void setParam(BBSimInstance* s, int i, double v) { if(i >= 0 && i < (int)params(
 // As the browser simulation with a remote: head angles unscaled, +-1 = +-180 degrees (the firmware's convention)
 void setInputs(BBSimInstance* s, const double* v, int) {
     dosim::Input& in = I(s)->sim.input;
+    if(I(s)->tune.run != AT_OFF) {   // the autotune drives; the head stays with the remote
+        in.headP = clamp1(v[IN_HEADP]) * 180; in.headH = clamp1(v[IN_HEADH]) * 180; in.headR = clamp1(v[IN_HEADR]) * 180;
+        return;
+    }
     in.vel = clamp1(v[IN_VEL]); in.rot = clamp1(v[IN_TURN]); in.lean = clamp1(v[IN_NOD]);
     in.headP = clamp1(v[IN_HEADP]) * 180; in.headH = clamp1(v[IN_HEADH]) * 180; in.headR = clamp1(v[IN_HEADR]) * 180;
 }
-void setDriveOn(BBSimInstance* s, int on) { I(s)->driveOn = on != 0; I(s)->sim.input.driveOn = on != 0; }
+void setDriveOn(BBSimInstance* s, int on) {
+    Instance& in = *I(s);
+    in.driveOn = on != 0;
+    if(!on) autotuneStop(in, "stopped (drive off)");
+    in.sim.input.driveOn = on != 0;
+}
 void setTerrain(BBSimInstance* s, BBSimGradientFn fn, void* ctx) {
     Instance& in = *I(s);
     in.terrain.fn = fn; in.terrain.ctx = ctx;
     in.sim.terrain = fn ? &in.terrain : nullptr;
 }
-void advance(BBSimInstance* s, double dt) { I(s)->sim.advance(dt); }
+// With the autotune running: in pieces of whole milliseconds, stepping it every 20 ms of simulated time
+void advance(BBSimInstance* s, double dt) {
+    Instance& in = *I(s);
+    long ms = lround(dt * 1000);
+    while(ms > 0) {
+        Autotune& t = in.tune;
+        if(t.run == AT_OFF) { in.sim.advance(ms * 0.001); return; }
+        long toStep = std::max(0L, (long)lround((t.nextStep - in.sim.t) * 1000));
+        if(toStep == 0) {
+            if(in.sim.t >= t.settleUntil - 1e-9) autotuneStep(in);
+            t.nextStep += 0.02;
+            continue;
+        }
+        long n = std::min(ms, toStep);
+        in.sim.advance(n * 0.001);
+        ms -= n;
+    }
+}
 
 void getState(BBSimInstance* s, BBSimState* o) {
     const DOSim& d = I(s)->sim;
@@ -335,6 +491,9 @@ int readout(BBSimInstance* s, int i, const char** label, char* b, int n) {
     case 6: *label = "Yaw rate"; snprintf(b, n, "%.0f deg/s", d.psiDot * R2D); return 1;
     case 7: *label = "Lateral accel."; snprintf(b, n, "%.2f of %.1f m/s2", d.lateralAccel(), d.lateralLimit()); return 1;
     case 8: *label = "Inputs vel / turn"; snprintf(b, n, "%.2f / %.2f", d.input.vel, d.input.rot); return 1;
+    case 9: *label = "Autotune"; snprintf(b, n, "%s", I(s)->tune.status.c_str()); return 1;
+    case 10: *label = "  last"; snprintf(b, n, "%s", I(s)->tune.last.empty() ? "-" : I(s)->tune.last.c_str()); return 1;
+    case 11: *label = "  result"; snprintf(b, n, "%s", I(s)->tune.result.empty() ? "-" : I(s)->tune.result.c_str()); return 1;
     }
     return 0;
 }

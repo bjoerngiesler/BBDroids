@@ -545,12 +545,13 @@ static void drivePanel(SimLink& link, const SimSnapshot& s, const AppOptions& o,
     ImGui::SameLine();
     if(ImGui::Button("Reset")) link.reset();
     for(int i = 0; i < api.numParams; i++) if(api.params[i].kind == BBSIM_CONTROL) pluginParam(link, i);
-    static const double scales[] = {1, 0.5, 0.25, 0.1};
-    static const char* scaleNames[] = {"Real time", "0.5x", "0.25x", "0.1x"};
+    static const double scales[] = {1, 0.5, 0.25, 0.1, 2, 5, 10};
+    static const char* scaleNames[] = {"Real time", "0.5x", "0.25x", "0.1x", "2x", "5x", "10x (e.g. autotune)"};
+    const int nScales = sizeof(scales) / sizeof(scales[0]);
     int sc = 0;
-    for(int i = 0; i < 4; i++) if(fabs(s.timeScale - scales[i]) < 1e-6) sc = i;
+    for(int i = 0; i < nScales; i++) if(fabs(s.timeScale - scales[i]) < 1e-6) sc = i;
     ImGui::SetNextItemWidth(-px(90));
-    if(ImGui::Combo("Speed", &sc, scaleNames, 4)) link.setTimeScale(scales[sc]);
+    if(ImGui::Combo("Speed", &sc, scaleNames, nScales)) link.setTimeScale(scales[sc]);
     ImGui::Checkbox("Camera follows", &camFollow);
     ImGui::SameLine();
     ImGui::Checkbox("Side and front views (V)", &g_showElevations);
@@ -767,7 +768,7 @@ int main(int argc, char** argv) {
             droid.draw(bg, center, focal, cam, pose);
         }
         if(s.paused) bg->AddText(ImVec2(px(24), px(20)), ui::ACCENT, "Paused (Space)");
-        else if(s.timeScale != 1) { char b[40]; snprintf(b, sizeof b, "Slow motion: %.2gx", s.timeScale); bg->AddText(ImVec2(px(24), px(20)), ui::ACCENT, b); }
+        else if(s.timeScale != 1) { char b[40]; snprintf(b, sizeof b, "%s: %.2gx", s.timeScale < 1 ? "Slow motion" : "Fast forward", s.timeScale); bg->AddText(ImVec2(px(24), px(20)), ui::ACCENT, b); }
 
         panel(link, s, opt, camFollow);
 

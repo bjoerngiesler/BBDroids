@@ -72,6 +72,8 @@ Because the interface is plain C, other languages can load the plugins directly,
 
 The inputs file has a header `t,<input>,...` (and optionally `drive` with 0/1) and one row per change, with the values the remote's mixes give. That is also the format for replaying what a remote sent to the real droid, to compare the simulation with its recorded telemetry -- the channels have the droid's names.
 
+**D-O's autotune.** The firmware's autotune ([`DODroid/src/DOAutotune.cpp`](../DODroid/src/DOAutotune.cpp), plain C++, compiled into the D-O plugin) runs against the simulation: *Autotune* in the Drive panel (Station, Ground: wheel loop, Ground: balance, or All three; parameter `autotune` 0-4 for `bbr_simrun`). It drives the droid itself in velocity mode, holds the body in the station for the station phase, and sets the droid down standing before the ground phases. Its trial and final values go into the droid parameters (Droid parameters tab), its progress into the panel, its log to the console. Reset starts it again, Off or Drive off stops it. All three take about 8 minutes of simulated time: Speed 10x. Headless: `./bbr_simrun do --set autotune=4 --seconds 600`.
+
 `build/bb8_robustness` is BB8Droid's roll stability sweep ([`BB8Droid/sim/README.md`](../BB8Droid/sim/README.md), section 3.7) on the plugin: 594 runs per parameter set over speeds, mass variants and disturbances, on all cores -- about 3 s, where the browser version takes about 40 s. Its source ([`tools/bb8_robustness.cpp`](tools/bb8_robustness.cpp)) is an example of tuning code against the plugin interface.
 
 ## The simulation
