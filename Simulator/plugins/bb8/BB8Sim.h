@@ -145,6 +145,7 @@ struct Params {
     double rollRateCutoff = 15, imuFilterCutoff = 100;
     bool encoderQuantize = true;
     bool turning = true;
+    bool gyroscopic = true;   // the spinning shell's gyroscopic torque in turns (rights the droid like the centrifugal force)
 };
 
 //! What the remote (or keyboard) commands: vel, roll in [-1, 1]; head angles in servo degrees; headHeld = button 3

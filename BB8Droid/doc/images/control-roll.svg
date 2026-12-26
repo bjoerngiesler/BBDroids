@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="420" viewBox="0 0 1000 420" role="img" aria-label="Roll loop: the remote turn stick, scaled to minus 20 degrees and optionally shaped, is the roll goal. The roll controller adds feedforward, PI on the IMU roll error, gyro-rate damping and dome-roll compensation into a tilt that the body roll servo executes. The dome roll servo follows the remote and half the roll goal." font-family="Helvetica, Arial, sans-serif" font-size="12"><rect x="0" y="0" width="1000" height="420" fill="#ffffff"/>
+<defs><marker id="a2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" fill="#121212"/></marker></defs>
+<g fill="none" stroke="#121212" stroke-width="1.4">
+<rect x="20" y="60" width="140" height="56"/>
+<rect x="200" y="60" width="160" height="56"/>
+<rect x="400" y="40" width="340" height="200" stroke="#e3120b" stroke-width="2"/>
+<rect x="830" y="30" width="160" height="80"/>
+<rect x="830" y="170" width="160" height="70"/>
+<rect x="400" y="330" width="160" height="56"/>
+<rect x="580" y="330" width="160" height="56"/>
+<rect x="200" y="330" width="160" height="56"/>
+</g>
+<g fill="#121212">
+<text x="90" y="84" text-anchor="middle" font-weight="600">Remote "turn"</text><text x="90" y="102" text-anchor="middle">−1..1</text>
+<text x="280" y="84" text-anchor="middle" font-weight="600">Input shaper</text><text x="280" y="102" text-anchor="middle">off (ZV / ZVD, T 2.3 s)</text>
+<text x="570" y="64" text-anchor="middle" font-weight="600">Roll controller (BB8RollController)</text>
+<text x="418" y="94">tilt =</text><text x="460" y="94">0.5 · g</text><text x="610" y="94">feedforward</text>
+<text x="460" y="116">+ 0.5 · e + 0.4 · ∫e</text><text x="610" y="116">PI, e = g − roll</text>
+<text x="460" y="138">− 0.4 · ω</text><text x="610" y="138">gyro damping</text>
+<text x="460" y="160">+ head tilt (dome roll × −0.32)</text><text x="610" y="160">dome compensation</text>
+<text x="418" y="190">I ≤ 50; I bleeds (τ 0.4 s) while the goal returns to 0</text>
+<text x="418" y="208">damping × 1000 / |v| above 1000 mm/s</text>
+<text x="418" y="226">PID kd unused (0); roll_kd is the gyro gain</text>
+<text x="910" y="194" text-anchor="middle" font-weight="600">Body roll servo</text><text x="910" y="212" text-anchor="middle">position mode, 1:1</text><text x="910" y="228" text-anchor="middle">profile 500 / 60</text>
+<text x="910" y="54" text-anchor="middle" font-weight="600">Dome roll servo</text><text x="910" y="72" text-anchor="middle">180 + remote "headR"</text><text x="910" y="90" text-anchor="middle">(≤ 60 °/s) − 0.5 · g</text>
+<text x="480" y="354" text-anchor="middle" font-weight="600">IMU roll</text><text x="480" y="372" text-anchor="middle">angle, filtered</text>
+<text x="660" y="354" text-anchor="middle" font-weight="600">Gyro roll rate</text><text x="660" y="372" text-anchor="middle">low-pass 15 Hz</text>
+<text x="280" y="354" text-anchor="middle" font-weight="600">Drive encoder</text><text x="280" y="372" text-anchor="middle">measured speed v</text>
+</g>
+<g fill="none" stroke="#121212" stroke-width="1.4" marker-end="url(#a2)">
+<line x1="160" y1="88" x2="198" y2="88"/>
+<line x1="360" y1="88" x2="398" y2="88"/>
+<line x1="740" y1="205" x2="828" y2="205"/>
+<line x1="480" y1="330" x2="480" y2="242"/>
+<line x1="660" y1="330" x2="660" y2="242"/>
+<polyline points="360,358 380,358 380,210 398,210"/>
+<polyline points="380,88 380,14 910,14 910,28"/>
+<line x1="830" y1="90" x2="742" y2="90"/>
+</g>
+<g fill="#121212" font-size="11.5">
+<text x="164" y="80">× −20°</text>
+<text x="366" y="80">g</text>
+<text x="748" y="197">180 + tilt</text>
+<text x="486" y="300">roll</text>
+<text x="666" y="300">ω</text>
+<text x="600" y="10">raw goal (not shaped)</text>
+<text x="748" y="82">dome roll</text>
+<text x="748" y="106">× −0.32</text>
+</g>
+</svg>

@@ -339,6 +339,7 @@ std::vector<Def> makeParams() {
         phys("Mechanics", "R", "Sphere radius", &P::R, 0.1, 0.4, 0.001, "m"),
         phys("Mechanics", "bBear", "Drive bearing friction", &P::bBear, 0, 0.5, 0.005, "Nm/(rad/s)"),
         physBool("Mechanics", "turning", "Cornering (yaw from axle lean)", &P::turning),
+        physBool("Mechanics", "gyroscopic", "Gyroscopic torque of the spinning shell in turns", &P::gyroscopic),
         phys("Motors and servos", "tauStall", "Drive motor stall torque", &P::tauStall, 5, 80, 0.5, "Nm"),
         phys("Motors and servos", "vNoLoad", "Drive no-load speed at PWM 255", &P::vNoLoad, 500, 5000, 50, "mm/s"),
         phys("Motors and servos", "servoStall", "Servo stall torque", &P::servoStall, 0.5, 12, 0.1, "Nm"),

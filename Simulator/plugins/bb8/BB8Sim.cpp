@@ -344,7 +344,11 @@ void BB8Sim::forcesRoll(const double q[3], const double qd[3], double Q[3]) {
     tauR_ = tauR;
     // centrifugal force in the rotating frame (outwards = -aLat in y)
     double a = p.turning ? aLat : 0;
-    double fS = -(p.ms + p.mp + p.mh) * a, f1 = -p.mp * a * p.l * cos(q[1]), f2 = -p.mh * a * p.L * cos(q[2]);
+    // Gyroscopic: the shell spins at v/R about the axle, and the turn swings that axis around at psiDot. The torque this
+    // takes (Is * v/R * psiDot = Is * aLat / R) rolls the shell outwards like the centrifugal force; as a force at the
+    // shell's centre it is Is/R^2 * aLat (2/3 of the shell mass). The pendulum and dome don't spin.
+    double mGyro = p.gyroscopic ? 2.0 / 3 * p.ms : 0;
+    double fS = -(p.ms + p.mp + p.mh + mGyro) * a, f1 = -p.mp * a * p.l * cos(q[1]), f2 = -p.mh * a * p.L * cos(q[2]);
     Q[0] = tauR / R - tauD / R - rollingResistance(p, qd[0]) + fS; Q[1] = tauR + f1; Q[2] = tauD + f2;
 }
 

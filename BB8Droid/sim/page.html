@@ -259,6 +259,7 @@ const P = [
   ['domeCompRemoteOnly','dome_comp_remote_only: compensate the remote share of the head only','chk','ctrl'],
   ['encoderQuantize','Encoder quantization','chk','mech'],
   ['turning','Cornering (yaw from lean, centrifugal force)','chk','mech'],
+  ['gyroscopic','Gyroscopic torque of the spinning shell in turns','chk','mech'],
 ];
 let stored = {};
 try { stored = JSON.parse(localStorage.getItem('bb8sim-params-v11') || '{}'); } catch (e) {}

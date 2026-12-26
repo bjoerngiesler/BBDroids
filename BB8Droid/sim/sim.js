@@ -169,6 +169,7 @@
       imuFilterCutoff: 100,
       encoderQuantize: true,
       turning: true,       // cornering: yaw from axle lean + centrifugal force in the roll plane
+      gyroscopic: true,    // the spinning shell's gyroscopic torque in turns (Is * aLat / R, rights the droid like the centrifugal force)
     };
   }
   const ROLL_REDUCTION = 80 / 22, DOME_ROLL_REDUCTION = 2.0, TICKS_PER_TURN = 4776.384;
@@ -495,7 +496,8 @@
       this.tauR = tauR;
       // Centrifugal force in the rotating frame (outwards = -aLat in y)
       const a = p.turning ? this.aLat : 0;
-      const fS = -(p.ms + p.mp + p.mh) * a, f1 = -p.mp * a * p.l * Math.cos(q[1]), f2 = -p.mh * a * p.L * Math.cos(q[2]);
+      const mGyro = p.gyroscopic ? 2 / 3 * p.ms : 0; // gyroscopic torque Is * v/R * psiDot as a force at the shell's centre
+      const fS = -(p.ms + p.mp + p.mh + mGyro) * a, f1 = -p.mp * a * p.l * Math.cos(q[1]), f2 = -p.mh * a * p.L * Math.cos(q[2]);
       return [tauR / R - tauD / R - rollingResistance(p, qd[0]) + fS, tauR + f1, tauD + f2];
     }
 
