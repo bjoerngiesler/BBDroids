@@ -416,7 +416,7 @@ summary{cursor:pointer;font:600 15px "Barlow Semi Condensed",Barlow,system-ui,sa
       domeWorldMax: 0,     // deg: limit on the dome's apparent tilt (0 = off)
       domeLeanCenter: true, // centre the limit window on the shear-free attitude atan(a/g) instead of vertical
       driveDecelLimit: 4500, // mm/s^2 separate ramp while braking (0 = same as driveAccelLimit), firmware drive_decel_max (firmware still 3000)
-      driveAccelLimit: 1800, // mm/s^2 ramp on the speed setpoint from the stick (0 = off), firmware drive_accel_max (firmware still 1200)
+      driveAccelLimit: 3000, // mm/s^2 ramp on the speed setpoint from the stick (0 = off), firmware drive_accel_max (README 6.5)
       // EXPERIMENT (simulation only, from D-O's DOSim 2026-12-22), all 0 = firmware behaviour:
       driveJerk: 0,        // mm/s^3, S-curve on the speed ramp: the acceleration changes by at most this per second (0 = off)
       balFFAccel: 0,       // deg pendulum pitch per m/s^2 of ramped acceleration: expected lean added to the balance goal (velocity mode)
@@ -1028,7 +1028,7 @@ $('sMode').onchange = e => { sim.p.driveMode = e.target.value; save(); syncMode(
 syncMode();
 const modeName = s => ({vel: 'velocity', pos: 'position', autopos: 'auto position', off: 'off'})[s.driveState] + (s.p.driveMode === 'autopos' && s.driveState === 'vel' ? ' (auto)' : '');
 bindIncline('inclineX', 'rIncX', 'nIncX', [sim], save); bindIncline('inclineY', 'rIncY', 'nIncY', [sim], save);
-$('bIdeal').onclick = () => { sim.p.faDomeRollToWeight = +sim.idealDomeRollToWeight().toFixed(2); sim.p.faDomePitchToWeight = +sim.idealDomePitchToWeight().toFixed(2); Object.assign(sim.p, {faPitchToDome: 0, faSpeedSPToDome: 0.01, faAccelToDome: 15, domeAccelTau: 0.5, driveAccelLimit: 1800, domeCompRemoteOnly: true}); sim.applyParams(); save(); buildParams(); };
+$('bIdeal').onclick = () => { sim.p.faDomeRollToWeight = +sim.idealDomeRollToWeight().toFixed(2); sim.p.faDomePitchToWeight = +sim.idealDomePitchToWeight().toFixed(2); Object.assign(sim.p, {faPitchToDome: 0, faSpeedSPToDome: 0.01, faAccelToDome: 15, domeAccelTau: 0.5, driveAccelLimit: 3000, domeCompRemoteOnly: true}); sim.applyParams(); save(); buildParams(); };
 $('bRollOpt').onclick = () => { Object.assign(sim.p, {rollKp: 0.5, rollKi: 0.4, rollKd: 0.4, rollKff: 0, bodyRollAccel: 30, rollDirect: false, rollShaper: 0, rollGoalRamp: 0, rollReduction: 1, rollIBleed: 0.4, rollReturnWindow: 1.5, rollKpReturn: 0}); sim.applyParams(); save(); buildParams(); };
 $('bRollFast').onclick = () => { Object.assign(sim.p, {rollKp: 0.85, rollKi: 1.3, rollKd: 0.3, rollKff: 0, bodyRollAccel: 30, rollDirect: false, rollShaper: 2, rollShaperT: 2.3, rollGoalRamp: 0, rollReduction: 1, rollIBleed: 0.4, rollReturnWindow: 1.5, rollKpReturn: 0}); sim.applyParams(); save(); buildParams(); };
 $('bDefaults').onclick = () => { const d = defaultParams(); for (const e of P) if (secs.ctrl && e[5] === 'ctrl' || e[3] === 'ctrl') sim.p[e[0]] = d[e[0]]; sim.applyParams(); save(); buildParams(); };

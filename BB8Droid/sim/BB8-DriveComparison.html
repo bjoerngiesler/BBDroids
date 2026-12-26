@@ -448,7 +448,7 @@ summary{cursor:pointer;font:600 15px "Barlow Semi Condensed",Barlow,system-ui,sa
       domeWorldMax: 0,     // deg: limit on the dome's apparent tilt (0 = off)
       domeLeanCenter: true, // centre the limit window on the shear-free attitude atan(a/g) instead of vertical
       driveDecelLimit: 4500, // mm/s^2 separate ramp while braking (0 = same as driveAccelLimit), firmware drive_decel_max (firmware still 3000)
-      driveAccelLimit: 1800, // mm/s^2 ramp on the speed setpoint from the stick (0 = off), firmware drive_accel_max (firmware still 1200)
+      driveAccelLimit: 3000, // mm/s^2 ramp on the speed setpoint from the stick (0 = off), firmware drive_accel_max (README 6.5)
       // EXPERIMENT (simulation only, from D-O's DOSim 2026-12-22), all 0 = firmware behaviour:
       driveJerk: 0,        // mm/s^3, S-curve on the speed ramp: the acceleration changes by at most this per second (0 = off)
       balFFAccel: 0,       // deg pendulum pitch per m/s^2 of ramped acceleration: expected lean added to the balance goal (velocity mode)

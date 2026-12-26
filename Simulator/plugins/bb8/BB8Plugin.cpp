@@ -5,8 +5,8 @@
 //
 // BB8Droid doesn't use BBRemotes' parameter registry yet, whose names have at most 17 characters: longer firmware
 // names are shortened here (the help text gives the firmware's name) -- a proposal for when it moves.
-// The firmware defaults apply (BB8Config.h). Where the browser simulation proposes other values (drive_accel_max
-// 1800, drive_decel_max 4500, roll_shaper_t 2.0) they are noted in the help.
+// The firmware defaults apply (BB8Config.h). Where the browser simulation proposes other values (drive_decel_max
+// 4500, roll_shaper_t 2.0) they are noted in the help.
 #include "BB8Sim.h"
 #include "PluginSupport.h"
 #include "BB8Autotune.h"   // BBDroids BB8Droid: the firmware's autotune, plain C++
@@ -32,7 +32,7 @@ enum NotSim { BODY_ROLL_OFFSET, DOME_PITCH_OFFSET, DOME_HDG_RANGE, DOME_HDG_OFFS
 //! The firmware's defaults where the browser simulation's differ
 Params firmwareDefaults() {
     Params p;
-    p.driveAccelLimit = 1200; p.driveDecelLimit = 3000; p.rollShaperT = 2.3;
+    p.driveAccelLimit = 3000; p.driveDecelLimit = 3000; p.rollShaperT = 2.3;
     return p;
 }
 
@@ -169,11 +169,14 @@ void autotuneStep(Instance& in) {
 // firmware), headH -> dome rotation (cosmetic)
 #define I_CEN {-100, -50, 0, 50, 100}
 const BBSimInput INPUTS[] = {
-    {"turn", 0, I_CEN, 1, BBSIM_KEY_AD, 2},
-    {"vel", 1, I_CEN, 1, BBSIM_KEY_WS, 1},
-    {"headP", 2, I_CEN, 0, 0, 0},
-    {"headR", 3, I_CEN, 0, 0, 0},
-    {"headH", 4, I_CEN, 0, 0, 0},
+    {"turn", 0, I_CEN, 1, BBSIM_KEY_LEFTRIGHT, 2},
+    {"vel", 1, I_CEN, 1, BBSIM_KEY_UPDOWN, 1},
+    // keyboard: W / S dome forward / back, A / D dome roll (D to the side the right arrow leans), Q / E dome rotation.
+    // The plugin negates the head inputs (D-O's conventions), so the keys are inverted. Held, a key goes to full
+    // stick in 1 s; dome_pitch_range / dome_roll_range stop the dome, dome_remote_rate slews it, as with a remote.
+    {"headP", 2, I_CEN, 0, BBSIM_KEY_WS | BBSIM_KEY_INVERT, 1},
+    {"headR", 3, I_CEN, 0, BBSIM_KEY_AD | BBSIM_KEY_INVERT, 1},
+    {"headH", 4, I_CEN, 0, BBSIM_KEY_QE | BBSIM_KEY_INVERT, 1},
 };
 enum { IN_TURN, IN_VEL, IN_HEADP, IN_HEADR, IN_HEADH, NUM_INPUTS };
 
@@ -212,7 +215,7 @@ std::vector<Def> makeParams() {
     std::vector<Def> d = {
         fw("drive", "drive_speed_max", &P::driveSpeedMax, 100, 3000, 50, "Max speed for drive controller (mm/s)"),
         fw("drive", "drive_deadband", &P::driveSpeedDeadband, 0, 0.2, 0.005, "Deadband for drive speed controller (firmware: drive_speed_deadband)"),
-        fw("drive", "drive_accel_max", &P::driveAccelLimit, 0, 6000, 50, "Ramp on the remote speed setpoint in mm/s^2 (0 = off). The browser simulation proposes 1800"),
+        fw("drive", "drive_accel_max", &P::driveAccelLimit, 0, 6000, 50, "Ramp on the remote speed setpoint in mm/s^2 (0 = off)"),
         fw("drive", "drive_decel_max", &P::driveDecelLimit, 0, 8000, 50, "Ramp while braking in mm/s^2 (0 = same as drive_accel_max). The browser simulation proposes 4500"),
         fw("drive", "drive_speed_kp", &P::driveSpeedKp, 0, 0.5, 0.005, "Proportional constant for drive speed controller"),
         fw("drive", "drive_speed_ki", &P::driveSpeedKi, 0, 2, 0.01, "Integral constant for drive speed controller"),
@@ -457,7 +460,8 @@ void setInputs(BBSimInstance* s, const double* v, int remote) {
     bb8sim::Input& in = st.sim.input;
     if(st.tune.run == AT_OFF) { in.vel = clamp1(v[IN_VEL]); in.roll = clamp1(v[IN_TURN]); }   // else the autotune drives
     in.headP = -clamp1(v[IN_HEADP]) * 180; in.headR = -clamp1(v[IN_HEADR]) * 180;
-    in.headHeld = remote != 0;
+    // the dome follows a remote while it sends, the keyboard while a head key is off centre (then it anneals back)
+    in.headHeld = remote != 0 || v[IN_HEADP] != 0 || v[IN_HEADR] != 0;
     st.domeH = -clamp1(v[IN_HEADH]) * 180;
 }
 void setDriveOn(BBSimInstance* s, int on) {
@@ -545,7 +549,7 @@ extern "C" BBSIM_EXPORT const BBSimPlugin* bbsim_plugin(void) {
         p.defaultName = "BB8Sim";
         p.modelName = "BB8";
         p.droidType = 3;   // DROID_TYPE_BALANCING_2AXIS
-        p.keyHelp = "W/S drive, A/D lean (turns while driving)";
+        p.keyHelp = "Arrows drive, left / right lean (turns while driving);\nW/S dome pitch, A/D dome roll, Q/E dome rotation";
         p.numInputs = NUM_INPUTS; p.inputs = INPUTS;
         p.numParams = (int)paramInfo().size(); p.params = paramInfo().data();
         p.numChannels = NUM_CHANNELS; p.channels = channelInfo().data();

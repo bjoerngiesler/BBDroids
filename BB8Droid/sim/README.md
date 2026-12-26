@@ -409,6 +409,8 @@ The default is now 1200: it removes most of the head drop for about 0.5 s more s
 With a separate braking ramp `drive_decel_max` of 3000 mm/s² (now the firmware default), the BB-8 stops in less distance than the Cary drive, at about the same dome shear as Cary, and the roll stability sweep still passes (0/594, measured head and 1 kg head). Exploratory runs from 1.7 m/s: decel 2000 → 1.74 m, 3000 → 1.49 m, 5000 → 1.31 m but 77% shear; no ramp at all → 1.04 m and 331% shear, so the dome would come off. Acceleration stays slower than Cary's, but the head stays much calmer (9–11° against 33°).
 
 
+**Acceleration ramp 3000 (2026-12-27).** The 1200 of section 6.4 was chosen while the dome only had half its pitch range: the head hit its stop and nodded back with the pendulum. With the range fixed, `drive_accel_max` 3000 (firmware and simulation default now) reaches 1500 mm/s in 1.4 s instead of 2.1 s at full stick; the pendulum peaks at 41° instead of 26°, the dome servo at 86 of 90 servo degrees, the dome nods back 7° instead of 2° over the ground, and the dome load peak goes from 0.32 to 0.37 g (current defaults, 2000 mm/s goal). At 600 mm/s the two hardly differ. It also looks and feels better in the simulator (Björn).
+
 ### 6.6 Driving dynamics proposal
 
 Goal: faster lean, stronger acceleration and braking, tighter turns, while the dome never pops off and the head stays calmer than on the Cary drive. The simulation defaults use the whole set; the firmware has `roll_kff` and the head slew limit (`dome_remote_rate`), the stronger ramps are still simulation only.
@@ -416,7 +418,7 @@ Goal: faster lean, stronger acceleration and braking, tighter turns, while the d
 | Parameter | firmware | simulation default |
 |---|---|---|
 | `roll_kff` | **0.5** (was 0) | **0.5** |
-| `drive_accel_max` | 1200 mm/s² | **1800** |
+| `drive_accel_max` | **3000** mm/s² (was 1200, end of 6.5) | **3000** (was 1800) |
 | `drive_decel_max` | 3000 mm/s² | **4500** |
 | slew limit on the remote head command (`dome_remote_rate`) | **60°/s** (new) | **60°/s** |
 

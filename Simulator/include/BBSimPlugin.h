@@ -47,8 +47,14 @@ enum {
     BBSIM_SIGN   = 3,   /* -1 or +1 */
     BBSIM_INT    = 4
 };
-/* Keyboard axes of the simulator (while no remote sends) */
-enum { BBSIM_KEY_NONE = 0, BBSIM_KEY_WS = 1, BBSIM_KEY_AD = 2, BBSIM_KEY_QE = 3 };
+/* Keyboard axes of the simulator (while no remote sends). Convention: the arrows drive, W/S A/D Q/E move the head
+   (pitch, roll, yaw) */
+enum { BBSIM_KEY_NONE = 0, BBSIM_KEY_WS = 1, BBSIM_KEY_AD = 2, BBSIM_KEY_QE = 3,
+       BBSIM_KEY_UPDOWN = 4,      /* arrow up +1, down -1 */
+       BBSIM_KEY_LEFTRIGHT = 5,   /* arrow right +1, left -1 */
+       BBSIM_KEY_ZX = 6,          /* X +1, Z -1 */
+       BBSIM_KEY_INVERT = 0x100   /* or'ed in: the keys give the opposite sign */
+};
 
 typedef struct {
     const char* group;      /* FIRMWARE: the registry group ("drive"); PHYSICS / CONTROL: a heading */

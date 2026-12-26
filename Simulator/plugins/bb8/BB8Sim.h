@@ -110,7 +110,7 @@ struct Params {
     double domeRemoteRate = 60;
     double domeWorldMax = 0;
     bool domeLeanCenter = true;
-    double driveDecelLimit = 4500, driveAccelLimit = 1800;
+    double driveDecelLimit = 4500, driveAccelLimit = 3000;
     // Experiment (from D-O's DOSim), all 0 = firmware behaviour: S-curve on the speed ramp (mm/s^3), and the
     // pendulum lean expected at the ramp's acceleration (deg per m/s^2) and speed (deg per m/s) added to the
     // balance goal in velocity mode

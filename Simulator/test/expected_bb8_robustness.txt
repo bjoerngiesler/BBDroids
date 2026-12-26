@@ -1,8 +1,8 @@
-body_roll_accel 30, no kd scheduling (before)    failed 192/594, worst lean 206.3 deg, worst load 100%
+body_roll_accel 30, no kd scheduling (before)    failed 192/594, worst lean 206.2 deg, worst load 100%
     e.g. stick 0 {"mp":4,"l":0.145,"mh":1.3} head 20 roll 0.25: lean 26 deg, load 89%
     e.g. stick 0 {"mp":4,"l":0.165,"mh":1.3} head 20 roll 0.25: lean 22 deg, load 94%
     e.g. stick 0 {"mp":5,"l":0.145,"mh":0.7} head 0 roll 0.5: lean 20 deg, load 99%
-body_roll_accel 30 + roll_kd_speed 1000          failed 90/594, worst lean 117.8 deg, worst load 100%
+body_roll_accel 30 + roll_kd_speed 1000          failed 95/594, worst lean 149.9 deg, worst load 100%
     e.g. stick 0 {"mp":4,"l":0.145,"mh":1.3} head 20 roll 0.25: lean 26 deg, load 89%
     e.g. stick 0 {"mp":4,"l":0.165,"mh":1.3} head 20 roll 0.25: lean 22 deg, load 94%
     e.g. stick 0 {"mp":5,"l":0.145,"mh":0.7} head 0 roll 0.5: lean 20 deg, load 99%

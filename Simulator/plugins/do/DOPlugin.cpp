@@ -164,12 +164,14 @@ static void autotuneStep(Instance& in) {
 #define I_CEN {-100, -50, 0, 50, 100}
 #define I_POS {0, 25, 50, 75, 100}
 const BBSimInput INPUTS[] = {
-    {"turn", 0, I_CEN, 1, BBSIM_KEY_AD, 3},
-    {"vel", 1, I_CEN, 1, BBSIM_KEY_WS, 3},
-    {"headP", 2, I_CEN, 0, 0, 0},
-    {"headR", 3, I_CEN, 0, 0, 0},
-    {"headH", 4, I_CEN, 0, 0, 0},
-    {"nod", 1 + 19, I_CEN, 0, BBSIM_KEY_QE, 2},
+    // keyboard: arrows drive; W / S head pitch, A / D head roll, Q / E head heading, as the remote's head stick
+    // (+ = stick forward / right); Z / X neck lean
+    {"turn", 0, I_CEN, 1, BBSIM_KEY_LEFTRIGHT, 3},
+    {"vel", 1, I_CEN, 1, BBSIM_KEY_UPDOWN, 3},
+    {"headP", 2, I_CEN, 0, BBSIM_KEY_WS, 1},
+    {"headR", 3, I_CEN, 0, BBSIM_KEY_AD, 1},
+    {"headH", 4, I_CEN, 0, BBSIM_KEY_QE, 1},
+    {"nod", 1 + 19, I_CEN, 0, BBSIM_KEY_ZX, 2},
     {"vol", 8, I_POS, 0, 0, 0},
     {"drvVel", 15, I_POS, 0, 0, 0},
     {"drvPos", 15 + 19, I_POS, 0, 0, 0},
@@ -518,7 +520,7 @@ extern "C" BBSIM_EXPORT const BBSimPlugin* bbsim_plugin(void) {
         p.defaultName = "DOSim";
         p.modelName = "DO";
         p.droidType = 2;   // DROID_TYPE_BALANCING_1AXIS
-        p.keyHelp = "W/S drive, A/D turn, Q/E neck lean";
+        p.keyHelp = "Arrows drive; W/S head pitch, A/D head roll,\nQ/E head heading, Z/X neck lean";
         p.numInputs = NUM_INPUTS; p.inputs = INPUTS;
         p.numParams = (int)paramInfo().size(); p.params = paramInfo().data();
         p.numChannels = NUM_CHANNELS; p.channels = channelInfo().data();

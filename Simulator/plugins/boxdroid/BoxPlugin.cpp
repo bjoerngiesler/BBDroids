@@ -99,8 +99,8 @@ Pose pose(const Instance& in) {
 #define I_CEN {-100, -50, 0, 50, 100}
 #define I_POS {0, 25, 50, 75, 100}
 const BBSimInput INPUTS[] = {
-    {"tumble_fwd", 1, I_CEN, 1, BBSIM_KEY_WS, 4},     // primary stick: tumble towards where it points
-    {"tumble_side", 0, I_CEN, 1, BBSIM_KEY_AD, 4},
+    {"tumble_fwd", 1, I_CEN, 1, BBSIM_KEY_UPDOWN, 4},     // primary stick: tumble towards where it points
+    {"tumble_side", 0, I_CEN, 1, BBSIM_KEY_LEFTRIGHT, 4},
     {"twist", 0 + 19, I_CEN, 1, BBSIM_KEY_QE, 4},     // secondary stick, horizontal: twist in place (+ = right)
     {"balance", 11, I_POS, 0, 0, 0},                  // button 1: balance on the edge or corner it stands on (toggle)
     {"waddle", 12, I_POS, 0, 0, 0},                   // button 2: waddle forward while held
@@ -353,7 +353,7 @@ extern "C" BBSIM_EXPORT const BBSimPlugin* bbsim_plugin(void) {
         p.defaultName = "BoxSim";
         p.modelName = "BoxDroid";
         p.droidType = 0;   // DROID_TYPE_UNKNOWN: none fits a tumbling cube
-        p.keyHelp = "W/S A/D tumble (hold), Q/E twist; balance and waddle in the panel";
+        p.keyHelp = "Arrows tumble (hold), Q/E twist; balance and waddle in the panel";
         p.numInputs = NUM_INPUTS; p.inputs = INPUTS;
         p.numParams = (int)paramInfo().size(); p.params = paramInfo().data();
         p.numChannels = NUM_CHANNELS; p.channels = channelInfo().data();

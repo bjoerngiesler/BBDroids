@@ -20,7 +20,7 @@ struct Setting { std::string name; double value; };
 using Settings = std::vector<Setting>;
 
 // The browser simulation's defaults where they differ from the firmware's (the plugin starts with the firmware's)
-static const Settings BROWSER = {{"drive_accel_max", 1800}, {"drive_decel_max", 4500}, {"roll_shaper_t", 2.0}};
+static const Settings BROWSER = {{"drive_accel_max", 3000}, {"drive_decel_max", 4500}, {"roll_shaper_t", 2.0}};
 
 struct Result { bool bad; double maxLean, maxLoad; };
 

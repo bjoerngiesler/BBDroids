@@ -10,7 +10,7 @@
     MonacoSimulator --headless [--seconds <n>] [...]     no window: prints the state once a second (tests)
 
   Transport options as for the Monaco host tools (Transport.h): UDP on the LAN by default, --sat <device>
-  [--sat-bridge <radio>], --ble. Keys (while no remote sends) as the plugin says, e.g. W/S drive, A/D turn;
+  [--sat-bridge <radio>], --ble. Keys (while no remote sends) as the plugin says, e.g. arrows drive, W/S A/D Q/E head;
   Space pause, R reset; drag to turn the camera, scroll to zoom; Ctrl + / Ctrl - / Ctrl 0 the size of the panel.
 */
 #include "SimLink.h"
@@ -90,7 +90,7 @@ static void usage() {
            "  --seconds <n>         stop after n seconds\n"
            "  --screenshot <f.bmp>  save the window after --screenshot-after seconds (default 3)\n\n"
            "%s\n"
-           "Keys: as the droid's panel says (e.g. W/S drive, A/D turn) while no remote sends; Space pause, R reset.\n", transportHelp());
+           "Keys: as the droid's panel says (e.g. arrows drive, W/S A/D Q/E head) while no remote sends; Space pause, R reset.\n", transportHelp());
 }
 
 static bool parseArgs(int argc, char** argv, AppOptions& o) {
@@ -698,10 +698,15 @@ int main(int argc, char** argv) {
         for(int i = 0; i < api.numInputs; i++) {
             const BBSimInput& in = api.inputs[i];
             SDL_Scancode pos, neg;
-            if(in.key == BBSIM_KEY_WS) { pos = SDL_SCANCODE_W; neg = SDL_SCANCODE_S; }
-            else if(in.key == BBSIM_KEY_AD) { pos = SDL_SCANCODE_D; neg = SDL_SCANCODE_A; }
-            else if(in.key == BBSIM_KEY_QE) { pos = SDL_SCANCODE_E; neg = SDL_SCANCODE_Q; }
+            int axis = in.key & ~BBSIM_KEY_INVERT;
+            if(axis == BBSIM_KEY_WS) { pos = SDL_SCANCODE_W; neg = SDL_SCANCODE_S; }
+            else if(axis == BBSIM_KEY_AD) { pos = SDL_SCANCODE_D; neg = SDL_SCANCODE_A; }
+            else if(axis == BBSIM_KEY_QE) { pos = SDL_SCANCODE_E; neg = SDL_SCANCODE_Q; }
+            else if(axis == BBSIM_KEY_UPDOWN) { pos = SDL_SCANCODE_UP; neg = SDL_SCANCODE_DOWN; }
+            else if(axis == BBSIM_KEY_LEFTRIGHT) { pos = SDL_SCANCODE_RIGHT; neg = SDL_SCANCODE_LEFT; }
+            else if(axis == BBSIM_KEY_ZX) { pos = SDL_SCANCODE_X; neg = SDL_SCANCODE_Z; }
             else continue;
+            if(in.key & BBSIM_KEY_INVERT) std::swap(pos, neg);
             // keeps driving while sliders are used -- only typing into a field takes the keys
             double goal = io.WantTextInput ? 0 : (keys[pos] ? 1 : 0) - (keys[neg] ? 1 : 0);
             double d = goal - local[i], mx = in.keyRate * dt;
