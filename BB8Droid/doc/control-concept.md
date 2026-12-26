@@ -116,9 +116,9 @@ terms, in servo degrees. The 2:1 Bowden halves them on the way to the dome, and 
 
 ```
 servo goal = 180 + remote headP                       (slewed by dome_remote_rate)
-                 + fa_speed_to_dome · v_sp            servo degrees per mm/s
-                 + fa_accel_to_dome · 2 · a_cmd       dome degrees per m/s², a_cmd low-passed with dome_accel_tau
-                 + fa_dome_sp_accel · (v_sp − v)      servo degrees per mm/s
+                 + fa_speed_to_dome · v_sp            servo° per mm/s
+                 + fa_accel_to_dome · 2 · a_cmd       dome° per m/s², low-pass dome_accel_tau
+                 + fa_dome_sp_accel · (v_sp − v)      servo° per mm/s
            limited to 180 ± 2 · dome_pitch_range
 dome (relative to the frame) = (servo − 180) / 2
 dome over the ground         = dome (relative to the frame) + pendulum pitch
@@ -133,7 +133,7 @@ When BB-8 speeds up, the pendulum swings forward and carries the dome back with 
 
 ```
 servo goal = 180 + remote headR                       (slewed by dome_remote_rate)
-                 + fa_roll_to_dome · g                servo degrees per degree of roll goal (raw, not shaped)
+                 + fa_roll_to_dome · g                servo° per goal° (raw goal, not shaped)
            limited to 180 ± 2 · dome_roll_range
 dome (relative to the frame) = (servo − 180) / 2
 dome over the ground         = dome (relative to the frame) + body lean

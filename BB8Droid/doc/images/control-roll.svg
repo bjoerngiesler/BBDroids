@@ -18,12 +18,12 @@
 <text x="418" y="94">tilt =</text><text x="460" y="94">0.5 · g</text><text x="610" y="94">feedforward</text>
 <text x="460" y="116">+ 0.5 · e + 0.4 · ∫e</text><text x="610" y="116">PI, e = g − roll</text>
 <text x="460" y="138">− 0.4 · ω</text><text x="610" y="138">gyro damping</text>
-<text x="460" y="160">+ head tilt (dome roll × −0.32)</text><text x="610" y="160">dome compensation</text>
+<text x="460" y="160">+ dome roll × −0.32</text><text x="610" y="160">dome compensation</text>
 <text x="418" y="190">I ≤ 50; I bleeds (τ 0.4 s) while the goal returns to 0</text>
 <text x="418" y="208">damping × 1000 / |v| above 1000 mm/s</text>
 <text x="418" y="226">PID kd unused (0); roll_kd is the gyro gain</text>
 <text x="910" y="194" text-anchor="middle" font-weight="600">Body roll servo</text><text x="910" y="212" text-anchor="middle">position mode, 1:1</text><text x="910" y="228" text-anchor="middle">profile 500 / 60</text>
-<text x="910" y="54" text-anchor="middle" font-weight="600">Dome roll servo</text><text x="910" y="72" text-anchor="middle">180 + remote "headR"</text><text x="910" y="90" text-anchor="middle">(≤ 60 °/s) − 0.5 · g</text>
+<text x="910" y="54" text-anchor="middle" font-weight="600">Dome roll servo</text><text x="910" y="72" text-anchor="middle">180 + remote "headR"</text><text x="910" y="90" text-anchor="middle">(≤ 120 servo°/s) − 0.5 · g</text>
 <text x="480" y="354" text-anchor="middle" font-weight="600">IMU roll</text><text x="480" y="372" text-anchor="middle">angle, filtered</text>
 <text x="660" y="354" text-anchor="middle" font-weight="600">Gyro roll rate</text><text x="660" y="372" text-anchor="middle">low-pass 15 Hz</text>
 <text x="280" y="354" text-anchor="middle" font-weight="600">Drive encoder</text><text x="280" y="372" text-anchor="middle">measured speed v</text>
