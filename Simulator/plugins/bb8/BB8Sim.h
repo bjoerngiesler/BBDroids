@@ -99,7 +99,7 @@ struct Params {
     bool rollDirect = false;
     double driveSpeedMax = 2000, driveSpeedDeadband = 0.01, rollAngleMax = 20;
     double bodyRollRange = 25, bodyRollVel = 500, bodyRollAccel = 60;
-    double domePitchRange = 45, domePitchVel = 100, domeRollRange = 20, domeRollVel = 100;
+    double domePitchRange = 45, domePitchVel = 100, domeRollRange = 20, domeRollVel = 100;   // ranges: +- deg at the dome (servo: x reduction)
     double faDomeAnnealDelay = 0.3, faDomeAnnealTime = 0.5;
     bool rollInhibit = false;
     double domePitchReduction = 2.0;
@@ -123,6 +123,10 @@ struct Params {
     // the real speed takes over. The upright part is fa_speed_sp_to_dome / fa_accel_to_dome / dome_accel_tau
     // (with the lean feedforward: 0.0176 / 15 / 0.1).
     double domeLeanSP = 0, domeLeanSpeed = 0, domeLeanTau = 0.5;
+    // Experiment, 0 = off: lean budget (deg). The ramp's acceleration is limited so that the pendulum's expected
+    // lean (balFFAccel * a + balFFSpeed * v, the lean feedforward's model) stays within it -- beyond about the dome
+    // pitch range (domePitchRange) the dome can't stay upright and nods back.
+    double leanBudget = 0;
     bool domeLeanToWeight = false;   // the lean share counts like the remote's for fa_dome_pitch_to_weight
     double faStaticPitchToDome = 0, faStaticRollToDome = 0, domeStaticTau = 2.0, staticRollGate = 1.0;
     double balStaticPitch = 0;

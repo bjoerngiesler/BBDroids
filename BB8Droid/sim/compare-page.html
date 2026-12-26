@@ -212,7 +212,7 @@ const P_BB = [
   ['servoNoLoad','Servo no-load speed (XM430-W350 @12V: 46)',10,100,1,'mech','rpm'],
   ['servoF','Servo bandwidth',0.5,15,0.1,'mech','Hz'],
   ['servoZeta','Servo damping ratio',0.1,2,0.05,'mech',''],
-  ['domePitchReduction','Dome pitch servo reduction (assumption)',0.5,4,0.1,'mech','°/°'],
+  ['domePitchReduction','Dome pitch servo reduction',0.5,4,0.1,'mech','°/°'],
   ['imuFilterCutoff','IMUControlInput low-pass',5,100,1,'mech','Hz'],
   ['#Position control (pos_*, auto_pos_*)'],
   ['posKp','pos_kp',0,5,0.05,'ctrl','(mm/s)/mm'],
@@ -256,9 +256,9 @@ const P_BB = [
   ['bodyRollRange','body_roll_range: ± pendulum tilt',5,45,1,'ctrl','°'],
   ['bodyRollAccel','body_roll_accel (0 = unlimited)',0,1000,5,'ctrl','DXL'],
   ['bodyRollVel','body_roll_vel (0 = unlimited)',0,1000,10,'ctrl','DXL'],
-  ['domePitchRange','dome_pitch_range: ± servo degrees (×½ at the dome)',5,160,1,'ctrl','°'],
+  ['domePitchRange','dome_pitch_range: ± degrees at the dome',5,90,1,'ctrl','°'],
   ['domePitchVel','dome_pitch_vel (0 = unlimited)',0,500,5,'ctrl','DXL'],
-  ['domeRollRange','dome_roll_range: ± servo degrees (×½ at the dome)',5,160,1,'ctrl','°'],
+  ['domeRollRange','dome_roll_range: ± degrees at the dome',5,90,1,'ctrl','°'],
   ['domeRollVel','dome_roll_vel (0 = unlimited)',0,500,5,'ctrl','DXL'],
   ['#Head feedforward and compensation (fa_*)'],
   ['faSpeedSPToDome','fa_speed_sp_to_dome',-0.05,0.05,0.001,'ctrl','°/(mm/s)'],
@@ -395,7 +395,7 @@ const secsB = {main: $('bbMain'), mech: $('bbMech'), ctrl: $('bbCtrl')}, secsC =
 const rebuildB = () => buildParams(P_BB, simB, secsB, saveB, 'b_'), rebuildC = () => buildParams(P_CARY, simC, secsC, saveC, 'c_');
 rebuildB(); rebuildC();
 $('bIdeal').onclick = () => { simB.p.faDomeRollToWeight = +simB.idealDomeRollToWeight().toFixed(2); simB.p.faDomePitchToWeight = +simB.idealDomePitchToWeight().toFixed(2); simB.applyParams(); saveB(); rebuildB(); };
-$('bShear').onclick = () => { Object.assign(simB.p, {domePitchRange: 140, domeRollRange: 140, domeWorldMax: 15, domeLeanCenter: true, domeRemoteRate: 30, domePitchAccel: 0, domeRollAccel: 0}); simB.applyParams(); saveB(); rebuildB(); };
+$('bShear').onclick = () => { Object.assign(simB.p, {domePitchRange: 70, domeRollRange: 70, domeWorldMax: 15, domeLeanCenter: true, domeRemoteRate: 30, domePitchAccel: 0, domeRollAccel: 0}); simB.applyParams(); saveB(); rebuildB(); };
 $('bDefB').onclick = () => { const d = window.BB8.defaultParams(); for (const e of P_BB) if (e[5] === 'ctrl' || e[3] === 'ctrl') simB.p[e[0]] = d[e[0]]; simB.p.driveSpeedMax = 2000; simB.p.faDomeRollToWeight = +simB.idealDomeRollToWeight().toFixed(2); simB.p.faDomePitchToWeight = +simB.idealDomePitchToWeight().toFixed(2); simB.applyParams(); saveB(); rebuildB(); syncQuick(); };
 $('bDefC').onclick = () => { const d = window.CARY.defaultParams(); for (const e of P_CARY) if (e[5] === 'ctrl' || e[3] === 'ctrl') simC.p[e[0]] = d[e[0]]; simC.applyParams(); saveC(); rebuildC(); };
 
@@ -726,7 +726,7 @@ function loop(now) {
   const dtReal = Math.min(0.05, (now - last) / 1000); last = now;
   updateKeys(dtReal);
   simB.input.vel = stick.v; simB.input.roll = stick.r;
-  simB.input.headP = stick.hp * simB.p.domePitchRange; simB.input.headR = stick.hr * simB.p.domeRollRange;
+  simB.input.headP = stick.hp * simB.p.domePitchRange * simB.p.domePitchReduction; simB.input.headR = stick.hr * simB.p.domeRollRange * 2;
   simB.input.headHeld = padState.padHead.active || $('latch').checked;
   simC.input.vel = stick.v; simC.input.roll = stick.r; simC.input.headP = stick.hp; simC.input.headR = stick.hr; simC.input.spin = spinBtn;
   if (!paused) {

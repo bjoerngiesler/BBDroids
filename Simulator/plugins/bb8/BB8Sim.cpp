@@ -186,6 +186,10 @@ void BB8Sim::controlStep(double dt) {
         if(p.driveAccelLimit > 0) {
             bool braking = fabs(vel) < fabs(velRamped) || vel * velRamped < 0;
             double lim = braking && p.driveDecelLimit > 0 ? p.driveDecelLimit : p.driveAccelLimit;
+            if(p.leanBudget > 0 && p.balFFAccel > 0 && !braking) {   // speeding up only: braking reduces the lean
+                double aMax = (p.leanBudget - p.balFFSpeed * fabs(velRamped) / 1000) / p.balFFAccel * 1000;
+                lim = std::max(0.0, std::min(lim, aMax));
+            }
             if(p.driveJerk > 0) {
                 // S-curve: the acceleration changes by at most driveJerk*dt per step and tapers off
                 // (sqrt(2*jerk*dv)) so that it reaches 0 when the speed reaches the setpoint
@@ -217,7 +221,7 @@ void BB8Sim::controlStep(double dt) {
     // Dome pitch compensation on the remote share of the head
     double autoP = domeLeanShare - (p.domeLeanToWeight ? domeLeanTilt_ : 0) + p.faSpeedSPToDome * bal.offset + p.faPitchToDome * p.domePitchReduction * lastPitchCmd_ + p.faAccelToDome * p.domePitchReduction * accelCmdF
                  + p.faDomeSPAccel * speedErr + p.faStaticPitchToDome * p.domePitchReduction * staticP_;
-    double autoPReal = p.autoShareClamp ? std::max(-p.domePitchRange, std::min(p.domePitchRange, autoP)) : autoP;
+    double autoPReal = p.autoShareClamp ? std::max(-p.domePitchRange * p.domePitchReduction, std::min(p.domePitchRange * p.domePitchReduction, autoP)) : autoP;
     double domePitchMeas = ((domePServo.pos - 180) - (p.domeCompRemoteOnly ? autoPReal : 0)) / p.domePitchReduction;
     bal.goal = p.faDomePitchToWeight * domePitchMeas + p.balStaticPitch * staticP_;
     // Lean feedforward (experiment): the pendulum pitch the droid takes anyway at this acceleration and speed
@@ -389,9 +393,9 @@ void BB8Sim::advance(double dt) {
         // servo profiles (position goals in servo degrees, limits as in BB8::setServoParameters)
         double rr = p.bodyRollRange * p.rollReduction;
         rollServo.step(clamp(rollServoGoal, 180 - rr, 180 + rr), p.bodyRollVel * DXL_VEL, p.bodyRollAccel * DXL_ACC, h);
-        domePServo.step(clamp(domePGoal, 180 - p.domePitchRange, 180 + p.domePitchRange), p.domePitchVel * DXL_VEL,
+        domePServo.step(clamp(domePGoal, 180 - p.domePitchRange * p.domePitchReduction, 180 + p.domePitchRange * p.domePitchReduction), p.domePitchVel * DXL_VEL,
                         p.domePitchAccel > 0 ? p.domePitchAccel * DXL_ACC : 3000, h);
-        domeRServo.step(clamp(domeRGoal, 180 - p.domeRollRange, 180 + p.domeRollRange), p.domeRollVel * DXL_VEL,
+        domeRServo.step(clamp(domeRGoal, 180 - p.domeRollRange * DOME_ROLL_REDUCTION, 180 + p.domeRollRange * DOME_ROLL_REDUCTION), p.domeRollVel * DXL_VEL,
                         p.domeRollAccel > 0 ? p.domeRollAccel * DXL_ACC : 3000, h);
         // cornering: yaw rate from axle lean
         double v = pqd[0], rho = rq[0] / p.R;

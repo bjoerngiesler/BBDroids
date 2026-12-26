@@ -79,7 +79,7 @@ console.log('\n=== Full speed, head fully right for 3 s, then fully left for 3 s
 function headSwingStop(o) {
   const s = new BB8Sim({driveSpeedMax: 3000, ...o}); let md = 0, ms = 0, ml = 0;
   for (let i = 0; i < 1800; i++) { const t = i * 0.01; s.input.vel = t < 10 ? 1 : 0;
-    s.input.headR = (t >= 4 && t < 7) ? s.p.domeRollRange : (t >= 7 && t < 10) ? -s.p.domeRollRange : 0;
+    s.input.headR = (t >= 4 && t < 7) ? 180 : (t >= 7 && t < 10) ? -180 : 0; // full stick, the servo range clamps
     s.advance(0.01); const l = Math.abs(s.leanDeg()); if (t < 10) md = Math.max(md, l); else ms = Math.max(ms, l); ml = Math.max(ml, s.rollLoad); }
   return {md, ms, ml: ml * 100};
 }
@@ -105,10 +105,10 @@ console.log('\n=== Dome magnet shear: head swung fully forward/back (3 s each), 
 function headSwingShear(o, vel) {
   const s = new BB8Sim(o); let sh = 0;
   for (let i = 0; i < 1800; i++) { const t = i * 0.01; s.input.vel = t < 10 ? vel : 0;
-    s.input.headP = ((t >= 4 && t < 7) ? 1 : (t >= 7 && t < 10) ? -1 : 0) * s.p.domePitchRange; s.advance(0.01); sh = Math.max(sh, s.shearUse); }
+    s.input.headP = ((t >= 4 && t < 7) ? 1 : (t >= 7 && t < 10) ? -1 : 0) * 180; s.advance(0.01); sh = Math.max(sh, s.shearUse); }
   return sh * 100;
 }
-for (const [n, o] of [['current settings', MEAS], ['shear limiter proposal (+-70 deg dome, 15 deg limit, 30 deg/s)', {...MEAS, domePitchRange: 140, domeRollRange: 140, domeWorldMax: 15, domeLeanCenter: true, domeRemoteRate: 30}]])
+for (const [n, o] of [['current settings', MEAS], ['shear limiter proposal (+-70 deg dome, 15 deg limit, 30 deg/s)', {...MEAS, domePitchRange: 70, domeRollRange: 70, domeWorldMax: 15, domeLeanCenter: true, domeRemoteRate: 30}]])
   console.log(`${n.padEnd(62)} standstill ${f(headSwingShear(o, 0), 0)}%, full stick ${f(headSwingShear({...o, driveSpeedMax: 2000}, 1), 0)}% of capacity`);
 console.log('\n=== Acceleration and braking from about 2.1 m/s, measured head ===');
 for (const [n, mk] of [['Cary V1, speed level 3', () => new CarySim({speedLevel: 3})],

@@ -111,11 +111,11 @@
       rollDirect: false,
       driveSpeedMax: 2000, driveSpeedDeadband: 0.01, rollAngleMax: 20,
       bodyRollRange: 25, bodyRollVel: 500, bodyRollAccel: 60,
-      domePitchRange: 45, domePitchVel: 100, domeRollRange: 20, domeRollVel: 100,
+      domePitchRange: 45, domePitchVel: 100, domeRollRange: 20, domeRollVel: 100, // ranges: +- degrees at the dome (servo: x reduction)
       faDomeAnnealDelay: 0.3, // s  after the head stick is released (button3), hold the head this long ...
       faDomeAnnealTime: 0.5,  // s  ... then return it linearly to center over this time
       rollInhibit: false,     // roll controller keeps updating but does not command the servo
-      domePitchReduction: 2.0, // assumption (only DOME_ROLL_REDUCTION is defined in the code)
+      domePitchReduction: 2.0, // DOME_PITCH_REDUCTION (2:1 Bowden, like roll)
       // Head compensation and feedforward: the "ideal" set, same defaults as the firmware (BB8Config.h).
       // faDomeRollToWeight / faDomePitchToWeight are the static ideals for the default masses
       // (see idealDomeRollToWeight() / idealDomePitchToWeight()); recompute them when the masses change.
@@ -353,7 +353,7 @@
         + p.faDomeSPAccel * this.speedErr + p.faStaticPitchToDome * p.domePitchReduction * this.staticP;
       // The servo can only realize the automatic share up to its range; subtracting more would make a saturated
       // head look like a remote "head back" command and shift the balance setpoint the wrong way.
-      const autoPReal = p.autoShareClamp ? Math.max(-p.domePitchRange, Math.min(p.domePitchRange, autoP)) : autoP;
+      const autoPReal = p.autoShareClamp ? Math.max(-p.domePitchRange * p.domePitchReduction, Math.min(p.domePitchRange * p.domePitchReduction, autoP)) : autoP;
       const domePitchMeas = ((this.domePServo.pos - 180) - (p.domeCompRemoteOnly ? autoPReal : 0)) / p.domePitchReduction;
       this.bal.goal = p.faDomePitchToWeight * domePitchMeas + p.balStaticPitch * this.staticP;
       // Lean feedforward (experiment): the pendulum pitch the droid takes anyway at this acceleration and speed becomes
@@ -522,8 +522,8 @@
         // Servo profiles (position goals in servo degrees, limits as in BB8::setServoParameters)
         const rr = p.bodyRollRange * p.rollReduction;
         this.rollServo.step(Math.max(180 - rr, Math.min(180 + rr, this.rollServoGoal)), p.bodyRollVel * DXL_VEL, p.bodyRollAccel * DXL_ACC, h);
-        this.domePServo.step(Math.max(180 - p.domePitchRange, Math.min(180 + p.domePitchRange, this.domePGoal)), p.domePitchVel * DXL_VEL, p.domePitchAccel > 0 ? p.domePitchAccel * DXL_ACC : 3000, h);
-        this.domeRServo.step(Math.max(180 - p.domeRollRange, Math.min(180 + p.domeRollRange, this.domeRGoal)), p.domeRollVel * DXL_VEL, p.domeRollAccel > 0 ? p.domeRollAccel * DXL_ACC : 3000, h);
+        this.domePServo.step(Math.max(180 - p.domePitchRange * p.domePitchReduction, Math.min(180 + p.domePitchRange * p.domePitchReduction, this.domePGoal)), p.domePitchVel * DXL_VEL, p.domePitchAccel > 0 ? p.domePitchAccel * DXL_ACC : 3000, h);
+        this.domeRServo.step(Math.max(180 - p.domeRollRange * DOME_ROLL_REDUCTION, Math.min(180 + p.domeRollRange * DOME_ROLL_REDUCTION, this.domeRGoal)), p.domeRollVel * DXL_VEL, p.domeRollAccel > 0 ? p.domeRollAccel * DXL_ACC : 3000, h);
         // Cornering: yaw rate from axle lean (sphere without spin around the vertical at the contact point)
         const v = this.pqd[0], rho = this.rq[0] / p.R;
         this.psiDot = p.turning ? v / p.R * Math.sin(rho) : 0;

@@ -340,29 +340,38 @@ static std::vector<std::string> splitChoices(const char* c) {
 // One of the plugin's parameters (physics or control), by its type
 static void pluginParam(SimLink& link, int i) {
     const BBSimParam& d = link.plugin().api().params[i];
-    const char* label = d.label ? d.label : d.name;
+    // The name first, so it stays readable when the panel cuts the line off; the full text in the tooltip
+    std::string label = d.name;
+    std::string tip;
+    if(d.label && *d.label && strcmp(d.label, d.name) != 0) { label += " - "; label += d.label; tip = d.label; }
+    if(d.help && *d.help && (!d.label || strcmp(d.help, d.label) != 0)) { if(!tip.empty()) tip += "\n\n"; tip += d.help; }
+    if(!tip.empty()) tip = std::string(d.name) + (*d.unit ? std::string(" (") + d.unit + ")" : "") + "\n\n" + tip;
     ImGui::PushID(i);
     if(d.type == BBSIM_BOOL) {
         bool b = link.param(i) != 0;
-        if(ImGui::Checkbox(label, &b)) link.setParam(i, b ? 1 : 0);
+        if(ImGui::Checkbox(label.c_str(), &b)) link.setParam(i, b ? 1 : 0);
+        if(!tip.empty() && ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tip.c_str());
     } else if(d.type == BBSIM_SIGN) {
         int v = link.param(i) < 0 ? 0 : 1;
-        ImGui::TextColored(ImColor(ui::MUTED), "%s", label);
+        ImGui::TextColored(ImColor(ui::MUTED), "%s", label.c_str());
+        if(!tip.empty() && ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tip.c_str());
         if(ImGui::RadioButton("-1", v == 0)) link.setParam(i, -1);
         ImGui::SameLine();
         if(ImGui::RadioButton("+1", v == 1)) link.setParam(i, 1);
     } else if(d.type == BBSIM_CHOICE) {
         std::vector<std::string> choices = splitChoices(d.choices);
         int v = (int)link.param(i);
-        ImGui::SetNextItemWidth(-px(90));
-        if(ImGui::BeginCombo(label, v >= 0 && v < (int)choices.size() ? choices[v].c_str() : "Custom")) {
+        ImGui::TextColored(ImColor(ui::MUTED), "%s", label.c_str());
+        if(!tip.empty() && ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tip.c_str());
+        ImGui::SetNextItemWidth(-1);
+        if(ImGui::BeginCombo("##v", v >= 0 && v < (int)choices.size() ? choices[v].c_str() : "Custom")) {
             for(int k = 0; k < (int)choices.size(); k++) if(ImGui::Selectable(choices[k].c_str(), k == v)) link.setParam(i, k);
             ImGui::EndCombo();
         }
+        if(!tip.empty() && ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tip.c_str());
     } else {
-        parameterSlider(d.name, label, (float)link.param(i), (float)d.min, (float)d.max, d.unit, d.help ? d.help : "", [&link, i](float v) { link.setParam(i, v); });
+        parameterSlider(d.name, label.c_str(), (float)link.param(i), (float)d.min, (float)d.max, d.unit, tip, [&link, i](float v) { link.setParam(i, v); });
     }
-    if(d.help && *d.help && d.type != BBSIM_FLOAT && ImGui::IsItemHovered()) ImGui::SetTooltip("%s", d.help);
     ImGui::PopID();
 }
 

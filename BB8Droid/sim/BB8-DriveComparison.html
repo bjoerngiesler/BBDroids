@@ -430,11 +430,11 @@ summary{cursor:pointer;font:600 15px "Barlow Semi Condensed",Barlow,system-ui,sa
       rollDirect: false,
       driveSpeedMax: 2000, driveSpeedDeadband: 0.01, rollAngleMax: 20,
       bodyRollRange: 25, bodyRollVel: 500, bodyRollAccel: 60,
-      domePitchRange: 45, domePitchVel: 100, domeRollRange: 20, domeRollVel: 100,
+      domePitchRange: 45, domePitchVel: 100, domeRollRange: 20, domeRollVel: 100, // ranges: +- degrees at the dome (servo: x reduction)
       faDomeAnnealDelay: 0.3, // s  after the head stick is released (button3), hold the head this long ...
       faDomeAnnealTime: 0.5,  // s  ... then return it linearly to center over this time
       rollInhibit: false,     // roll controller keeps updating but does not command the servo
-      domePitchReduction: 2.0, // assumption (only DOME_ROLL_REDUCTION is defined in the code)
+      domePitchReduction: 2.0, // DOME_PITCH_REDUCTION (2:1 Bowden, like roll)
       // Head compensation and feedforward: the "ideal" set, same defaults as the firmware (BB8Config.h).
       // faDomeRollToWeight / faDomePitchToWeight are the static ideals for the default masses
       // (see idealDomeRollToWeight() / idealDomePitchToWeight()); recompute them when the masses change.
@@ -672,7 +672,7 @@ summary{cursor:pointer;font:600 15px "Barlow Semi Condensed",Barlow,system-ui,sa
         + p.faDomeSPAccel * this.speedErr + p.faStaticPitchToDome * p.domePitchReduction * this.staticP;
       // The servo can only realize the automatic share up to its range; subtracting more would make a saturated
       // head look like a remote "head back" command and shift the balance setpoint the wrong way.
-      const autoPReal = p.autoShareClamp ? Math.max(-p.domePitchRange, Math.min(p.domePitchRange, autoP)) : autoP;
+      const autoPReal = p.autoShareClamp ? Math.max(-p.domePitchRange * p.domePitchReduction, Math.min(p.domePitchRange * p.domePitchReduction, autoP)) : autoP;
       const domePitchMeas = ((this.domePServo.pos - 180) - (p.domeCompRemoteOnly ? autoPReal : 0)) / p.domePitchReduction;
       this.bal.goal = p.faDomePitchToWeight * domePitchMeas + p.balStaticPitch * this.staticP;
       // Lean feedforward (experiment): the pendulum pitch the droid takes anyway at this acceleration and speed becomes
@@ -841,8 +841,8 @@ summary{cursor:pointer;font:600 15px "Barlow Semi Condensed",Barlow,system-ui,sa
         // Servo profiles (position goals in servo degrees, limits as in BB8::setServoParameters)
         const rr = p.bodyRollRange * p.rollReduction;
         this.rollServo.step(Math.max(180 - rr, Math.min(180 + rr, this.rollServoGoal)), p.bodyRollVel * DXL_VEL, p.bodyRollAccel * DXL_ACC, h);
-        this.domePServo.step(Math.max(180 - p.domePitchRange, Math.min(180 + p.domePitchRange, this.domePGoal)), p.domePitchVel * DXL_VEL, p.domePitchAccel > 0 ? p.domePitchAccel * DXL_ACC : 3000, h);
-        this.domeRServo.step(Math.max(180 - p.domeRollRange, Math.min(180 + p.domeRollRange, this.domeRGoal)), p.domeRollVel * DXL_VEL, p.domeRollAccel > 0 ? p.domeRollAccel * DXL_ACC : 3000, h);
+        this.domePServo.step(Math.max(180 - p.domePitchRange * p.domePitchReduction, Math.min(180 + p.domePitchRange * p.domePitchReduction, this.domePGoal)), p.domePitchVel * DXL_VEL, p.domePitchAccel > 0 ? p.domePitchAccel * DXL_ACC : 3000, h);
+        this.domeRServo.step(Math.max(180 - p.domeRollRange * DOME_ROLL_REDUCTION, Math.min(180 + p.domeRollRange * DOME_ROLL_REDUCTION, this.domeRGoal)), p.domeRollVel * DXL_VEL, p.domeRollAccel > 0 ? p.domeRollAccel * DXL_ACC : 3000, h);
         // Cornering: yaw rate from axle lean (sphere without spin around the vertical at the contact point)
         const v = this.pqd[0], rho = this.rq[0] / p.R;
         this.psiDot = p.turning ? v / p.R * Math.sin(rho) : 0;
@@ -1234,7 +1234,7 @@ const P_BB = [
   ['servoNoLoad','Servo no-load speed (XM430-W350 @12V: 46)',10,100,1,'mech','rpm'],
   ['servoF','Servo bandwidth',0.5,15,0.1,'mech','Hz'],
   ['servoZeta','Servo damping ratio',0.1,2,0.05,'mech',''],
-  ['domePitchReduction','Dome pitch servo reduction (assumption)',0.5,4,0.1,'mech','°/°'],
+  ['domePitchReduction','Dome pitch servo reduction',0.5,4,0.1,'mech','°/°'],
   ['imuFilterCutoff','IMUControlInput low-pass',5,100,1,'mech','Hz'],
   ['#Position control (pos_*, auto_pos_*)'],
   ['posKp','pos_kp',0,5,0.05,'ctrl','(mm/s)/mm'],
@@ -1278,9 +1278,9 @@ const P_BB = [
   ['bodyRollRange','body_roll_range: ± pendulum tilt',5,45,1,'ctrl','°'],
   ['bodyRollAccel','body_roll_accel (0 = unlimited)',0,1000,5,'ctrl','DXL'],
   ['bodyRollVel','body_roll_vel (0 = unlimited)',0,1000,10,'ctrl','DXL'],
-  ['domePitchRange','dome_pitch_range: ± servo degrees (×½ at the dome)',5,160,1,'ctrl','°'],
+  ['domePitchRange','dome_pitch_range: ± degrees at the dome',5,90,1,'ctrl','°'],
   ['domePitchVel','dome_pitch_vel (0 = unlimited)',0,500,5,'ctrl','DXL'],
-  ['domeRollRange','dome_roll_range: ± servo degrees (×½ at the dome)',5,160,1,'ctrl','°'],
+  ['domeRollRange','dome_roll_range: ± degrees at the dome',5,90,1,'ctrl','°'],
   ['domeRollVel','dome_roll_vel (0 = unlimited)',0,500,5,'ctrl','DXL'],
   ['#Head feedforward and compensation (fa_*)'],
   ['faSpeedSPToDome','fa_speed_sp_to_dome',-0.05,0.05,0.001,'ctrl','°/(mm/s)'],
@@ -1417,7 +1417,7 @@ const secsB = {main: $('bbMain'), mech: $('bbMech'), ctrl: $('bbCtrl')}, secsC =
 const rebuildB = () => buildParams(P_BB, simB, secsB, saveB, 'b_'), rebuildC = () => buildParams(P_CARY, simC, secsC, saveC, 'c_');
 rebuildB(); rebuildC();
 $('bIdeal').onclick = () => { simB.p.faDomeRollToWeight = +simB.idealDomeRollToWeight().toFixed(2); simB.p.faDomePitchToWeight = +simB.idealDomePitchToWeight().toFixed(2); simB.applyParams(); saveB(); rebuildB(); };
-$('bShear').onclick = () => { Object.assign(simB.p, {domePitchRange: 140, domeRollRange: 140, domeWorldMax: 15, domeLeanCenter: true, domeRemoteRate: 30, domePitchAccel: 0, domeRollAccel: 0}); simB.applyParams(); saveB(); rebuildB(); };
+$('bShear').onclick = () => { Object.assign(simB.p, {domePitchRange: 70, domeRollRange: 70, domeWorldMax: 15, domeLeanCenter: true, domeRemoteRate: 30, domePitchAccel: 0, domeRollAccel: 0}); simB.applyParams(); saveB(); rebuildB(); };
 $('bDefB').onclick = () => { const d = window.BB8.defaultParams(); for (const e of P_BB) if (e[5] === 'ctrl' || e[3] === 'ctrl') simB.p[e[0]] = d[e[0]]; simB.p.driveSpeedMax = 2000; simB.p.faDomeRollToWeight = +simB.idealDomeRollToWeight().toFixed(2); simB.p.faDomePitchToWeight = +simB.idealDomePitchToWeight().toFixed(2); simB.applyParams(); saveB(); rebuildB(); syncQuick(); };
 $('bDefC').onclick = () => { const d = window.CARY.defaultParams(); for (const e of P_CARY) if (e[5] === 'ctrl' || e[3] === 'ctrl') simC.p[e[0]] = d[e[0]]; simC.applyParams(); saveC(); rebuildC(); };
 
@@ -1748,7 +1748,7 @@ function loop(now) {
   const dtReal = Math.min(0.05, (now - last) / 1000); last = now;
   updateKeys(dtReal);
   simB.input.vel = stick.v; simB.input.roll = stick.r;
-  simB.input.headP = stick.hp * simB.p.domePitchRange; simB.input.headR = stick.hr * simB.p.domeRollRange;
+  simB.input.headP = stick.hp * simB.p.domePitchRange * simB.p.domePitchReduction; simB.input.headR = stick.hr * simB.p.domeRollRange * 2;
   simB.input.headHeld = padState.padHead.active || $('latch').checked;
   simC.input.vel = stick.v; simC.input.roll = stick.r; simC.input.headP = stick.hp; simC.input.headR = stick.hr; simC.input.spin = spinBtn;
   if (!paused) {
