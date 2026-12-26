@@ -111,6 +111,10 @@ struct Params {
     double domeWorldMax = 0;
     bool domeLeanCenter = true;
     double driveDecelLimit = 4500, driveAccelLimit = 1800;
+    // Experiment (from D-O's DOSim), all 0 = firmware behaviour: S-curve on the speed ramp (mm/s^3), and the
+    // pendulum lean expected at the ramp's acceleration (deg per m/s^2) and speed (deg per m/s) added to the
+    // balance goal in velocity mode
+    double driveJerk = 0, balFFAccel = 0, balFFSpeed = 0;
     double faAccelToDome = 15, domeAccelTau = 0.5;
     double faStaticPitchToDome = 0, faStaticRollToDome = 0, domeStaticTau = 2.0, staticRollGate = 1.0;
     double balStaticPitch = 0;
@@ -156,7 +160,7 @@ public:
     double wX = 0, wZ = 0, psi = 0, psiDot = 0, aLat = 0;
     // Firmware state
     int driveState = ST_OFF;
-    double pwm = 0, speedSP = 0, tilt = 0, rate = 0, headTilt = 0, velRamped = 0, accelCmdF = 0, speedErr = 0;
+    double pwm = 0, speedSP = 0, tilt = 0, rate = 0, headTilt = 0, velRamped = 0, rampAcc = 0, accelCmdF = 0, speedErr = 0;
     double encSpeed = 0, encSpeedFilt = 0, encPos = 0;
     double rollServoGoal = 180, domePGoal = 180, domeRGoal = 180, rollKdEff = 0;
     ServoProfile rollServo, domePServo, domeRServo;
@@ -170,6 +174,12 @@ public:
     double headPitchDeg() const { return (pq[2] - betaP) * R2D; }    // head, absolute
     double headRollDeg() const { return (rq[2] - betaR) * R2D; }
     double relDrive() const { return pq[1] + pq[0] / p.R; }          // sphere relative to the pendulum, rad
+    // Pendulum pitch per m/s^2 of acceleration, in degrees (rigid droid, no head motion)
+    double pendulumPerAccel() const { double M = p.ms + 2.0 / 3 * p.ms + p.mp + p.mh; return (p.R * M - p.mp * p.l) / (p.mp * G * p.l) * R2D; }
+    // Roll: ideal fa_dome_roll_to_weight (head on the axle, pendulum relative to the axle)
+    double idealDomeRollToWeight() const { return -(p.mh * p.L) / (p.mp * p.l); }
+    // Pitch: the head sits on the pendulum frame and swings with it -> denominator mp*l - mh*L
+    double idealDomePitchToWeight() const { return -(p.mh * p.L) / (p.mp * p.l - p.mh * p.L); }
 
 private:
     void switchDrive(int state);

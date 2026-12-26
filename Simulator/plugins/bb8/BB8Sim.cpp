@@ -105,7 +105,7 @@ void BB8Sim::reset() {
     rollServo = ServoProfile(); domePServo = ServoProfile(); domeRServo = ServoProfile();
     rollServoGoal = 180; domePGoal = 180; domeRGoal = 180;
     applyParams();
-    ctrlAcc_ = 0; speedErr = 0; lastPitchCmd_ = 0; velRamped = 0; accelCmdF = 0; retTimer_ = 0; prevRollGoal_ = 0;
+    ctrlAcc_ = 0; speedErr = 0; lastPitchCmd_ = 0; velRamped = 0; rampAcc = 0; accelCmdF = 0; retTimer_ = 0; prevRollGoal_ = 0;
     retGoalStart_ = 0; retIStart_ = 0; rollReturning = false; goalHist_.clear(); goalRamped_ = 0; rollLoad = 0; rollLoadPeak = 0;
     rollKdEff = 0; tauM_ = tauR_ = 0;
 }
@@ -129,7 +129,7 @@ void BB8Sim::applyParams() {
 // the present encoder position, and use the gains of the new mode.
 void BB8Sim::switchDrive(int state) {
     drive.reset(); drive.goal = 0; bal.reset(); bal.offset = 0;
-    velRamped = accelCmdF = 0; noInputT_ = 0;
+    velRamped = rampAcc = accelCmdF = 0; noInputT_ = 0;
     posCtl.reset(); posCtl.goal = encPos; posZero_ = encPos;
     driveState = state; configPos();
 }
@@ -186,7 +186,20 @@ void BB8Sim::controlStep(double dt) {
         if(p.driveAccelLimit > 0) {
             bool braking = fabs(vel) < fabs(velRamped) || vel * velRamped < 0;
             double lim = braking && p.driveDecelLimit > 0 ? p.driveDecelLimit : p.driveAccelLimit;
-            double m = lim * dt; velRamped += std::max(-m, std::min(m, vel - velRamped));
+            if(p.driveJerk > 0) {
+                // S-curve: the acceleration changes by at most driveJerk*dt per step and tapers off
+                // (sqrt(2*jerk*dv)) so that it reaches 0 when the speed reaches the setpoint
+                double dv = vel - velRamped;
+                double sg = dv > 0 ? 1 : dv < 0 ? -1 : 0;
+                double aDes = sg * std::min(lim, sqrt(2 * p.driveJerk * fabs(dv)));
+                double da = p.driveJerk * dt;
+                rampAcc += std::max(-da, std::min(da, aDes - rampAcc));
+                double nv = velRamped + rampAcc * dt;
+                if((vel - nv) * dv <= 0) { nv = vel; rampAcc = 0; }   // arrived (or passed it by a step)
+                velRamped = nv;
+            } else {
+                double m = lim * dt; velRamped += std::max(-m, std::min(m, vel - velRamped));
+            }
         } else velRamped = vel;
         vel = velRamped;
         aCmd = (velRamped - velPrev) / dt / 1000;
@@ -200,6 +213,9 @@ void BB8Sim::controlStep(double dt) {
     double autoPReal = p.autoShareClamp ? std::max(-p.domePitchRange, std::min(p.domePitchRange, autoP)) : autoP;
     double domePitchMeas = ((domePServo.pos - 180) - (p.domeCompRemoteOnly ? autoPReal : 0)) / p.domePitchReduction;
     bal.goal = p.faDomePitchToWeight * domePitchMeas + p.balStaticPitch * staticP_;
+    // Lean feedforward (experiment): the pendulum pitch the droid takes anyway at this acceleration and speed
+    // becomes the balance goal, so the balance loop stops fighting it. Velocity mode only.
+    if(driveState == ST_VEL) bal.goal += p.balFFAccel * aCmd + p.balFFSpeed * vel / 1000;
     if(!inp.driveOn) {
         pwm = 0; bal.reset(); drive.reset(); speedSP = 0;
         imuPitchF_.filter(pitch);

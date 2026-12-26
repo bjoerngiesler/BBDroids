@@ -121,6 +121,7 @@ struct Params {
     double leanHeadToBody = 0.0;
     double faNeckIMUAccel = 0, faNeckIMUPitch = 0.7, faNeckSPAccel = -0.005, faNeckSpeed = -0.01, faNeckSpeedSP = -0.04;
     double faHeadPitchSpeedSP = -0.01, faHeadRollTurn = 0.10, faHeadHeadingTurn = 0.14;
+    double headPitchRange = 45, headRollRange = 45, headHeadingRange = 90;   // servo degrees around 180 (firmware setRange())
     bool turning = true;
 };
 

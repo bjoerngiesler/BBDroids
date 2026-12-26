@@ -102,6 +102,7 @@
       leanHeadToBody: 0.0,
       faNeckIMUAccel: 0, faNeckIMUPitch: 0.7, faNeckSPAccel: -0.005, faNeckSpeed: -0.01, faNeckSpeedSP: -0.04,
       faHeadPitchSpeedSP: -0.01, faHeadRollTurn: 0.10, faHeadHeadingTurn: 0.14,
+      headPitchRange: 45, headRollRange: 45, headHeadingRange: 90,   // servo degrees around 180 (firmware setRange())
       turning: true,
     };
   }
@@ -245,6 +246,9 @@
       this.headPitch = -nod + this.input.headP + p.faHeadPitchSpeedSP * speedSP;
       this.headHeading = p.faHeadHeadingTurn * yawRate + this.input.headH;
       this.headRoll = -p.faHeadRollTurn * yawRate + this.input.headR;
+      const lim = (v, r) => Math.max(-r, Math.min(r, v));   // the firmware's servo ranges clamp the goals
+      this.headPitch = lim(this.headPitch, p.headPitchRange); this.headHeading = lim(this.headHeading, p.headHeadingRange);
+      this.headRoll = lim(this.headRoll, p.headRollRange);
     }
 
     // --------------------------------------------------------------- physics

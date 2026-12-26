@@ -194,6 +194,10 @@ void DOSim::stepHead(double pitch, double yawRate) {
     headPitch = -nod + input.headP + p.faHeadPitchSpeedSP * speedSP;
     headHeading = p.faHeadHeadingTurn * yawRate + input.headH;
     headRoll = -p.faHeadRollTurn * yawRate + input.headR;
+    // the firmware's servo ranges (Servos::setRange(), 180 +- range) clamp the goals
+    auto lim = [](double v, double r) { return std::max(-r, std::min(r, v)); };
+    headPitch = lim(headPitch, p.headPitchRange); headHeading = lim(headHeading, p.headHeadingRange);
+    headRoll = lim(headRoll, p.headRollRange);
 }
 
 // ---- physics

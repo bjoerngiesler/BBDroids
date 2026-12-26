@@ -17,8 +17,8 @@ using dosim::R2D;
 namespace {
 
 // Firmware parameters the simulation doesn't model: kept only so the parameter list matches the droid
-enum NotSim { NECK_OFFSET, HEAD_ROLL_RANGE, HEAD_ROLL_OFFSET, HEAD_PITCH_RANGE, HEAD_PITCH_OFFSET, HEADING_RANGE,
-              HEADING_OFFSET, AERIAL_OFFSET, AERIAL_ANIM, FA_AERIAL_SPEED, FA_ANNEAL_TIME, NUM_NOTSIM };
+enum NotSim { NECK_OFFSET, HEAD_ROLL_OFFSET, HEAD_PITCH_OFFSET, HEADING_OFFSET, AERIAL_OFFSET, AERIAL_ANIM,
+              FA_AERIAL_SPEED, FA_ANNEAL_TIME, NUM_NOTSIM };
 
 // The head assembly and the neck's counterweight, as a builder can weigh and measure them. The simulation only
 // needs their sum (dosim::Params mHead, headMoment, headInertia: total mass, net m*d about the axle, inertia about
@@ -35,7 +35,7 @@ struct Head {
 struct Instance {
     DOSim sim;
     Head head;
-    double notSim[NUM_NOTSIM] = {0, 45, 0, 45, 0, 90, 0, 0, -45, 0.05, 0.5};
+    double notSim[NUM_NOTSIM] = {0, 0, 0, 0, 0, -45, 0.05, 0.5};
     CallbackTerrain terrain;
     bool driveOn = true;
 };
@@ -130,11 +130,11 @@ std::vector<Def> makeParams() {
 
         fw("head", "neck_range", &P::neckRange, 5, 90, 1, "Neck servo movement range (degrees)"),
         notSim("head", "neck_offset", NECK_OFFSET, -45, 45, 0.5, "Neck servo offset"),
-        notSim("head", "head_roll_range", HEAD_ROLL_RANGE, 0, 180, 1, "Head roll servo movement range"),
+        fw("head", "head_roll_range", &P::headRollRange, 0, 180, 1, "Head roll servo movement range"),
         notSim("head", "head_roll_offset", HEAD_ROLL_OFFSET, -45, 45, 0.5, "Head roll servo offset"),
-        notSim("head", "head_pitch_range", HEAD_PITCH_RANGE, 0, 180, 1, "Head pitch servo movement range"),
+        fw("head", "head_pitch_range", &P::headPitchRange, 0, 180, 1, "Head pitch servo movement range"),
         notSim("head", "head_pitch_offset", HEAD_PITCH_OFFSET, -45, 45, 0.5, "Head pitch servo offset"),
-        notSim("head", "heading_range", HEADING_RANGE, 0, 180, 1, "Head heading servo movement range (firmware: head_heading_range)"),
+        fw("head", "heading_range", &P::headHeadingRange, 0, 180, 1, "Head heading servo movement range (firmware: head_heading_range)"),
         notSim("head", "heading_offset", HEADING_OFFSET, -45, 45, 0.5, "Head heading servo offset (firmware: head_heading_offset)"),
         notSim("head", "aerial_offset", AERIAL_OFFSET, -90, 90, 1, "Offset for aerials"),
         notSim("head", "aerial_anim", AERIAL_ANIM, -90, 90, 1, "Animation angle for aerials"),
