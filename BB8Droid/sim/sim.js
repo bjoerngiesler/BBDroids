@@ -130,6 +130,10 @@
       domeLeanCenter: true, // centre the limit window on the shear-free attitude atan(a/g) instead of vertical
       driveDecelLimit: 4500, // mm/s^2 separate ramp while braking (0 = same as driveAccelLimit), firmware drive_decel_max (firmware still 3000)
       driveAccelLimit: 1800, // mm/s^2 ramp on the speed setpoint from the stick (0 = off), firmware drive_accel_max (firmware still 1200)
+      // EXPERIMENT (simulation only, from D-O's DOSim 2026-12-22), all 0 = firmware behaviour:
+      driveJerk: 0,        // mm/s^3, S-curve on the speed ramp: the acceleration changes by at most this per second (0 = off)
+      balFFAccel: 0,       // deg pendulum pitch per m/s^2 of ramped acceleration: expected lean added to the balance goal (velocity mode)
+      balFFSpeed: 0,       // deg pendulum pitch per m/s of ramped speed: expected lean at cruise (rolling resistance), same
       faAccelToDome: 15,   // deg head (around the sphere center) per m/s^2 of commanded acceleration
       domeAccelTau: 0.5,   // s  low-pass on the commanded acceleration for the head
       // EXPERIMENT (README 6.9): head follows the *static* attitude only, through a slow low-pass, so the coupling has
@@ -234,7 +238,7 @@
       this.rollServo = new ServoProfile(); this.domePServo = new ServoProfile(); this.domeRServo = new ServoProfile();
       this.rollServoGoal = 180; this.domePGoal = 180; this.domeRGoal = 180;
       this.applyParams();
-      this.ctrlAcc = 0; this.speedErr = 0; this.lastPitchCmd = 0; this.velRamped = 0; this.accelCmdF = 0; this.retTimer = 0; this.prevRollGoal = 0; this.retGoalStart = 0; this.retIStart = 0; this.rollReturning = false; this.goalHist = []; this.goalRamped = 0; this.rollLoad = 0; this.rollLoadPeak = 0;
+      this.ctrlAcc = 0; this.speedErr = 0; this.lastPitchCmd = 0; this.velRamped = 0; this.rampAcc = 0; this.accelCmdF = 0; this.retTimer = 0; this.prevRollGoal = 0; this.retGoalStart = 0; this.retIStart = 0; this.rollReturning = false; this.goalHist = []; this.goalRamped = 0; this.rollLoad = 0; this.rollLoadPeak = 0;
       this.log = [];
     }
 
@@ -259,7 +263,7 @@
     switchDrive(state) {
       const p = this.p;
       this.drive.reset(); this.drive.goal = 0; this.bal.reset(); this.bal.offset = 0;
-      this.velRamped = this.accelCmdF = 0; this.noInputT = 0;
+      this.velRamped = this.accelCmdF = this.rampAcc = 0; this.noInputT = 0;
       this.posCtl.reset(); this.posCtl.goal = this.encPos; this.posZero = this.encPos;
       this.driveState = state; this.configPos();
     }
@@ -321,7 +325,19 @@
           // braking (|setpoint| shrinking towards / through zero) uses driveDecelLimit if set
           const braking = Math.abs(vel) < Math.abs(this.velRamped) || vel * this.velRamped < 0;
           const lim = braking && p.driveDecelLimit > 0 ? p.driveDecelLimit : p.driveAccelLimit;
-          const m = lim * dt; this.velRamped += Math.max(-m, Math.min(m, vel - this.velRamped));
+          if (p.driveJerk > 0) {
+            // S-curve: the acceleration changes by at most driveJerk*dt per step and tapers off (sqrt(2*jerk*dv))
+            // so that it reaches 0 when the speed reaches the setpoint
+            const dv = vel - this.velRamped;
+            const aDes = Math.sign(dv) * Math.min(lim, Math.sqrt(2 * p.driveJerk * Math.abs(dv)));
+            const da = p.driveJerk * dt;
+            this.rampAcc += Math.max(-da, Math.min(da, aDes - this.rampAcc));
+            let nv = this.velRamped + this.rampAcc * dt;
+            if ((vel - nv) * dv <= 0) { nv = vel; this.rampAcc = 0; }   // arrived (or passed it by a step)
+            this.velRamped = nv;
+          } else {
+            const m = lim * dt; this.velRamped += Math.max(-m, Math.min(m, vel - this.velRamped));
+          }
         }
         else this.velRamped = vel;
         vel = this.velRamped;
@@ -340,6 +356,9 @@
       const autoPReal = p.autoShareClamp ? Math.max(-p.domePitchRange, Math.min(p.domePitchRange, autoP)) : autoP;
       const domePitchMeas = ((this.domePServo.pos - 180) - (p.domeCompRemoteOnly ? autoPReal : 0)) / p.domePitchReduction;
       this.bal.goal = p.faDomePitchToWeight * domePitchMeas + p.balStaticPitch * this.staticP;
+      // Lean feedforward (experiment): the pendulum pitch the droid takes anyway at this acceleration and speed becomes
+      // the balance goal, so the balance loop stops fighting it. Velocity mode only.
+      if (this.driveState === 'vel') this.bal.goal += p.balFFAccel * aCmd + p.balFFSpeed * vel / 1000;
       if (!inp.driveOn) {
         this.pwm = 0; this.bal.reset(); this.drive.reset(); this.speedSP = 0;
         this.imuPitchF.filter(pitch);

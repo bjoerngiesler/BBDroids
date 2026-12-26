@@ -1,5 +1,5 @@
 // DOSim: simulation of the D-O drive -- a 1:1 port of the browser simulation's core (reference/dosim.js, from
-// BBDroids DODroid/sim). Keep both in step: `make check` runs the same scripted inputs through both and
+// BBDroids Attic/DODroid/sim). Keep both in step: `make check` runs the same scripted inputs through both and
 // compares the results.
 //
 //  - Planar pitch model, 3 DOF:
@@ -86,6 +86,11 @@ struct Params {
     // Drive motors (per side, at the wheel): Pololu 25D 20.4:1 @ 4S, 97/18 to the wheel
     double tauStall = 2.3;     // Nm  per side at the wheel
     double vNoLoad = 1500;     // mm/s at PWM 255
+    double motorStiction = 0;  // Nm per side at the wheel: static (Coulomb) friction of motor and gears, 0 = none
+    // In the station (2026-12-22, for the autotune): the body is held upright, the wheels turn freely on its
+    // rollers -- only the wheels' own inertia, the bearings and the rollers' drag.
+    bool station = false;
+    double stationDrag = 0.004; // Nm/(rad/s) per side, the station's rollers (estimate)
     // Neck servo XL430-W250 @ 12 V
     double servoStall = 1.5, servoNoLoad = 61, servoF = 4.0, servoZeta = 0.8;
     // Head servos (pitch, heading, roll): not in the browser simulation, which shows the firmware's head goals
@@ -105,6 +110,13 @@ struct Params {
     double posStickRange = 1000;  // mm position offset at full stick in DRIVE_POS
     ModeSetting driveMode = SET_AUTOPOS;
     double maxSpeed = 1000, accel = 2500;
+    // From the simulator into the firmware (2026-12-26): Drive.jerk, Balance.ff_accel, Balance.ff_speed,
+    // Position.auto_at_rest, computed the same way. 0 / false = off, the firmware's defaults.
+    double jerk = 0;           // mm/s^3, limits how fast the speed ramp's acceleration changes (S-curve)
+    double ffAccel = 0;        // deg of IMU pitch per m/s^2 of ramp acceleration, added to the balance goal
+    double ffSpeed = 0;        // deg of IMU pitch per m/s of ramp speed, added to the balance goal
+    bool autoPosAtRest = false; // auto position only once the ramp is done and the droid (nearly) stands, and the
+                                // switch between velocity and auto position resets only the position controller
     double speedAxisGain = 1.0, rotAxisGain = 0.4;
     double leanHeadToBody = 0.0;
     double faNeckIMUAccel = 0, faNeckIMUPitch = 0.7, faNeckSPAccel = -0.005, faNeckSpeed = -0.01, faNeckSpeedSP = -0.04;
@@ -133,6 +145,9 @@ public:
 
     Params p;
     Input input;
+    //! Direct motor commands (the autotune's open-loop and relay tests), bypassing the drive controllers
+    bool pwmOverride = false;
+    double pwmOverL = 0, pwmOverR = 0;
     const simcore::Terrain* terrain = nullptr;   //!< the ground (e.g. the obstacle course), or nullptr: flat
     double betaP = 0;                  //!< slope along the heading at the contact point (rad, + = rising ahead)
 
@@ -146,7 +161,7 @@ public:
 
     // Firmware state
     int mode = VEL;
-    double goalVel = 0, goalRot = 0, curVel = 0, curRot = 0, pwmL = 0, pwmR = 0, balOut = 0;
+    double goalVel = 0, goalRot = 0, curVel = 0, curAcc = 0, curRot = 0, pwmL = 0, pwmR = 0, balOut = 0;
     double neckGoal = 0, headPitch = 0, headHeading = 0, headRoll = 0;   // firmware goals (degrees)
     double headPitchAct = 0, headHeadingAct = 0, headRollAct = 0;         // where the head servos are
     std::deque<Sample> log;                        // up to 1000 samples (20 s)
@@ -163,11 +178,18 @@ public:
     double wheelRateL() const { return wheelRelL(); }
     double wheelRateR() const { return wheelRelR(); }
     double balanceOutput() const { return balOut; }
+    //! What the firmware's encoders and IMU report (filtered encoder speed mm/s, position mm; IMU pitch rate deg/s)
+    double encSpeedL() const { return encL_.filt; }
+    double encSpeedR() const { return encR_.filt; }
+    double encPosL() const { return encL_.posMM; }
+    double encPosR() const { return encR_.posMM; }
+    double pitchRateDeg() const { return -p.imuPitchSign * qd[1] * R2D; }
 
 private:
     struct Encoder { double ticks = 0, speed = 0, filt = 0, posMM = 0; LowPassFilter f{25, 100}; };
     int wantedMode() const { return p.driveMode == SET_POS ? POS : VEL; }
     void switchDrive(int m);
+    void switchAutoPos(int m);   // VEL <-> AUTO_POS, as set by autoPosAtRest
     void controlTick(double dt);
     void stepDrive(double dt, double pitch);
     void stepHead(double pitch, double yawRate);
@@ -181,6 +203,7 @@ private:
     LowPassFilter balF_{100, 100};
     Encoder encL_, encR_;
     double relAngL_ = 0, relAngR_ = 0;
+    double stWL_ = 0, stWR_ = 0;   // wheel rates in the station (rad/s)
     int seq_ = 0, modeKey_ = SET_AUTOPOS;
     bool betaReady_ = false;
     double msNoInput_ = 0, posZero_ = 0, neckTarget_ = 0, lean_ = 0, ctrlAcc_ = 0, trailAcc_ = 0;

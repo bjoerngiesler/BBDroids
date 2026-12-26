@@ -95,6 +95,7 @@ std::vector<Def> makeParams() {
     std::vector<Def> d = {
         fw("drive", "max_speed", &P::maxSpeed, 100, 2000, 10, "Maximum speed in mm/s (only honored in speed control mode)"),
         fw("drive", "accel", &P::accel, 100, 8000, 50, "Acceleration in mm/s^2 (setpoint ramp)"),
+        fw("drive", "jerk", &P::jerk, 0, 100000, 500, "Jerk limit of the speed ramp (S-curve) in mm/s^3, 0 = off (firmware: Drive.jerk)"),
         fw("drive", "speed_axis_gain", &P::speedAxisGain, 0, 2, 0.05, "Gain for controller speed axis"),
         fw("drive", "rot_axis_gain", &P::rotAxisGain, 0, 2, 0.05, "Gain for controller rot axis"),
         fw("drive", "mot_deadband", &P::motorDeadband, 0, 40, 1, "Deadband for drive motors (PWM)"),
@@ -107,6 +108,10 @@ std::vector<Def> makeParams() {
                      if(v != 0) s.sim.p.driveMode = dosim::SET_AUTOPOS;
                      else if(s.sim.p.driveMode == dosim::SET_AUTOPOS) s.sim.p.driveMode = dosim::SET_VEL;
                  }});
+    d.push_back({{"drive", "auto_pos_at_rest", nullptr, "", "Auto position only at rest, switch without resetting balance and wheel controllers (firmware: Position.auto_at_rest)",
+                  BBSIM_FIRMWARE, BBSIM_BOOL, 0, 1, 1, 0, nullptr, 1},
+                 [](const Instance& s) { return s.sim.p.autoPosAtRest ? 1.0 : 0.0; },
+                 [](Instance& s, double v) { s.sim.p.autoPosAtRest = v != 0; }});
     for(Def x: {
         fw("pid", "wheel_kp", &P::wheelKp, 0, 0.5, 0.005, "Proportional constant for wheel speed PID controller"),
         fw("pid", "wheel_ki", &P::wheelKi, 0, 3, 0.01, "Integrative constant for wheel speed PID controller"),
@@ -114,6 +119,8 @@ std::vector<Def> makeParams() {
         fw("pid", "bal_kp", &P::balKp, 0, 60, 0.5, "Proportional constant for balance PID controller"),
         fw("pid", "bal_ki", &P::balKi, 0, 30, 0.5, "Integrative constant for balance PID controller"),
         fw("pid", "bal_kd", &P::balKd, 0, 5, 0.05, "Derivative constant for balance PID controller"),
+        fw("pid", "bal_ff_accel", &P::ffAccel, -60, 60, 0.5, "Balance goal shift per ramp acceleration (expected lean), deg per m/s^2 (firmware: Balance.ff_accel)"),
+        fw("pid", "bal_ff_speed", &P::ffSpeed, -60, 60, 0.5, "Balance goal shift per ramp speed (expected lean), deg per m/s (firmware: Balance.ff_speed)"),
         fw("pid", "auto_pos_kp", &P::autoPosKp, 0, 20, 0.1, "Proportional constant for auto position PID controller"),
         fw("pid", "auto_pos_ki", &P::autoPosKi, 0, 5, 0.05, "Integrative constant for auto position PID controller"),
         fw("pid", "auto_pos_kd", &P::autoPosKd, 0, 2, 0.01, "Derivative constant for auto position PID controller"),

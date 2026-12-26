@@ -46,10 +46,10 @@ void DOSim::reset() {
     trail.clear(); trail.push_back({0, 0}); trailAcc_ = 0;
     input = Input();
     lPID_ = PID(); rPID_ = PID(); bal_ = PID(); pos_ = PID();
-    bal_.reverse = true;
+    // forward, like the firmware: error = goal - pitch, goal = the pitch at rest
     balF_ = LowPassFilter(100, 100);
     encL_ = Encoder(); encR_ = Encoder();
-    relAngL_ = relAngR_ = 0;
+    relAngL_ = relAngR_ = 0; stWL_ = stWR_ = 0;
     curVel = curRot = goalVel = goalRot = 0;
     pwmL = pwmR = balOut = 0;
     mode = wantedMode(); modeKey_ = p.driveMode; msNoInput_ = 0; posZero_ = 0;
@@ -81,8 +81,17 @@ double DOSim::lateralLimit() const { return G * (p.b / 2) / std::max(0.01, p.r +
 
 void DOSim::switchDrive(int m) {
     lPID_.reset(); lPID_.goal = 0; rPID_.reset(); rPID_.goal = 0;
-    bal_.reset(); bal_.goal = -p.pitchAtRest;
+    bal_.reset(); bal_.goal = p.pitchAtRest; curAcc = 0;
     pos_.reset(); pos_.goal = (encL_.posMM + encR_.posMM) / 2; posZero_ = pos_.goal;
+    mode = m; applyParams();
+}
+
+void DOSim::switchAutoPos(int m) {
+    if(!p.autoPosAtRest) { switchDrive(m); return; }   // firmware: every switch resets all controllers
+    // auto_pos_at_rest (firmware: Position.auto_at_rest): balance and wheel speed controllers run on undisturbed;
+    // the position controller starts from here
+    pos_.reset(); pos_.goal = (encL_.posMM + encR_.posMM) / 2; posZero_ = pos_.goal;
+    if(m == VEL) goalVel = 0;
     mode = m; applyParams();
 }
 
@@ -94,8 +103,13 @@ void DOSim::controlTick(double dt) {
     else {
         if(mode == OFF || modeKey_ != p.driveMode) { modeKey_ = p.driveMode; switchDrive(wantedMode()); }
         bool aut = p.driveMode == SET_AUTOPOS;
-        if(idle && aut) { msNoInput_ += dt; if(msNoInput_ > 0.5 && mode == VEL) switchDrive(AUTO_POS); }
-        else if(!idle) { msNoInput_ = 0; if(mode == AUTO_POS) switchDrive(VEL); }
+        if(idle && aut) {
+            msNoInput_ += dt;
+            // auto_pos_at_rest: only at rest -- ramp done, wheels nearly still (firmware AUTO_POS_REST_SPEED: 20 mm/s)
+            bool atRest = !p.autoPosAtRest || (curVel == 0 && curAcc == 0 && fabs((encL_.filt + encR_.filt) / 2) < 20);
+            if(msNoInput_ > 0.5 && mode == VEL && atRest) switchAutoPos(AUTO_POS);
+        }
+        else if(!idle) { msNoInput_ = 0; if(mode == AUTO_POS) switchAutoPos(VEL); }
         if(mode == POS) pos_.goal = posZero_ + inp.vel * p.posStickRange;   // rotation is ignored in DRIVE_POS
         if(mode == VEL) {
             goalVel = std::max(-p.maxSpeed, std::min(p.maxSpeed, inp.vel * p.maxSpeed * p.speedAxisGain));
@@ -103,7 +117,7 @@ void DOSim::controlTick(double dt) {
         }
     }
     lean_ = inp.lean * p.neckRange;
-    bal_.goal = p.leanHeadToBody * lean_ - p.pitchAtRest;
+    bal_.goal = p.pitchAtRest - p.leanHeadToBody * lean_;
 
     // encoders (relative wheel/chassis) and IMU, every tick (firmware mm per tick: WHEEL_CIRCUMFERENCE 722.566 mm)
     double mmPerTick = WHEEL_CIRC_FW / TICKS_PER_TURN;
@@ -126,11 +140,34 @@ void DOSim::controlTick(double dt) {
 }
 
 void DOSim::stepDrive(double dt, double pitch) {
+    if(pwmOverride) {
+        auto lim = [](double v) { return std::max(-255.0, std::min(255.0, v)); };
+        pwmL = lim(pwmOverL); pwmR = lim(pwmOverR); return;
+    }
     if(mode == OFF) { pwmL = pwmR = 0; return; }
+    // Feed-forward (firmware: Balance.ff_accel, Balance.ff_speed): the lean the body takes anyway at the ramp's acceleration and speed becomes part of
+    // the balance goal, so P only corrects deviations from it. controlTick() set the base goal this tick.
+    // Only in velocity mode: the position controllers' small corrections would become jumps of the goal.
+    if(mode == VEL) bal_.goal += p.ffAccel * curAcc / 1000 + p.ffSpeed * curVel / 1000;
     double value = bal_.update(balF_.filter(pitch), dt);
     balOut = value;
     auto ramp = [&](double cur, double goal) { return cur < goal ? std::min(goal, cur + p.accel * dt) : std::max(goal, cur - p.accel * dt); };
-    curVel = ramp(curVel, goalVel); curRot = ramp(curRot, goalRot);
+    if(p.jerk > 0) {
+        // S-curve: the acceleration changes by at most jerk*dt per step and tapers off (sqrt(2*jerk*dv)) so that it
+        // reaches 0 when the speed reaches the goal
+        double dv = goalVel - curVel;
+        double aDes = std::copysign(std::min(p.accel, sqrt(2 * p.jerk * fabs(dv))), dv);
+        double da = p.jerk * dt;
+        curAcc += std::max(-da, std::min(da, aDes - curAcc));
+        double nv = curVel + curAcc * dt;
+        if((goalVel - nv) * dv <= 0) { nv = goalVel; curAcc = 0; }   // arrived (or passed it by a step)
+        curVel = nv;
+    } else {
+        double nv = ramp(curVel, goalVel);
+        curAcc = (nv - curVel) / dt;
+        curVel = nv;
+    }
+    curRot = ramp(curRot, goalRot);
     auto clamp = [&](double v) { return std::max(-p.maxSpeed, std::min(p.maxSpeed, v)); };
     lPID_.goal = clamp(curVel + curRot - value);
     rPID_.goal = clamp(curVel - curRot - value);
@@ -162,13 +199,15 @@ void DOSim::stepHead(double pitch, double yawRate) {
 // ---- physics
 double DOSim::motorTorque(double pwm, double wRel) const {
     double w0 = p.vNoLoad / 1000 / p.r;
-    return p.tauStall * (pwm / 255 - wRel / w0) - p.bBear * wRel;
+    double t = p.tauStall * (pwm / 255 - wRel / w0) - p.bBear * wRel;
+    if(p.motorStiction > 0) t -= p.motorStiction * tanh(wRel / 0.2);   // smoothed below ~0.2 rad/s (23 mm/s)
+    return t;
 }
 
 void DOSim::deriv(const double s[7], double out[7]) {
     double th = s[1], phi = s[2], xd = s[3], thd = s[4], phid = s[5], pd = s[6];
     double wl = (xd + pd * p.b / 2) / p.r + thd, wr = (xd - pd * p.b / 2) / p.r + thd;
-    bool on = mode != OFF;
+    bool on = mode != OFF || pwmOverride;
     double tL = motorTorque(on ? pwmL : 0, wl), tR = motorTorque(on ? pwmR : 0, wr);
     double tau = tL + tR;
     // neck servo: PD on the relative angle, torque-speed limited
@@ -204,6 +243,18 @@ void DOSim::advance(double dt) {
     while(n-- > 0) {
         ctrlAcc_ += h;
         if(ctrlAcc_ >= ctrlDt - 1e-9) { ctrlAcc_ -= ctrlDt; controlTick(ctrlDt); if(seq_ % 2 == 1) logSample(); }
+        if(p.station) {
+            // body held, no travel: each wheel half on its own, driven by its motor against bearings and rollers
+            double Iw = p.wheelK * p.mw * p.r * p.r / 2;
+            bool on = mode != OFF || pwmOverride;
+            stWL_ += (motorTorque(on ? pwmL : 0, stWL_) - p.stationDrag * stWL_) / Iw * h;
+            stWR_ += (motorTorque(on ? pwmR : 0, stWR_) - p.stationDrag * stWR_) / Iw * h;
+            relAngL_ += stWL_ * h; relAngR_ += stWR_ * h;
+            for(int i = 0; i < 3; i++) q[i] = qd[i] = 0;
+            psiDot = 0;
+            t += h;
+            continue;
+        }
         // Obstacle course: slope at the wheel contact along the heading. D-O has no roll plane in this model, so the
         // sideways component is ignored. When the slope changes, shift the slope-frame state so chassis and neck
         // keep their world attitude (the wheel tips about its contact point).

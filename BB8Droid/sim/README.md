@@ -476,6 +476,28 @@ Turn-in gets slower on carpet: leaning means the sphere rolls sideways, which ca
 
 ---
 
+### 6.9 Lean feedforward and S-curve ramp (from D-O, simulation only)
+
+D-O's simulator showed that a feedforward of the expected lean into the balance goal, together with a jerk-limited ramp, cuts the swing after starting and stopping (2026-12-22). The same is available here, all off by default (= firmware): `balFFAccel` (° pendulum pitch per m/s² of ramped acceleration), `balFFSpeed` (° per m/s of ramped speed), both added to the balance goal in velocity mode only, and `driveJerk` (mm/s³, S-curve on the speed ramp). They are in the parameter panel of both pages.
+
+**Fit (FF off, steady phases):** lean = 10.8·a + 5.8·v (°, m/s², m/s), rms 0.29°. Script: `leanff-fit.js`. The comparison below uses 11.0 / 5.7 (an earlier fit dominated by long cruise phases); the difference is under 2 %.
+
+**What it does on BB-8** (`leanff-compare.js`, ramps swept per variant, full stick = 2 m/s setpoint):
+
+| variant | ramps up / down | speed reached | 0 → 80% | head back (accel) | head fwd (brake) | stop | dome shear |
+|---|---|---|---|---|---|---|---|
+| firmware today | 1200 / 3000 | 1.71 m/s | 2.37 s | 4.9° | 7.7° | 1.88 s, 1.50 m | 40% |
+| speed FF only | 900 / 1500 | 1.94 m/s | 2.41 s | 6.5° | 3.0° | 2.44 s, 2.34 m | 19% |
+| full FF, no jerk | 1200 / 3000 | 1.94 m/s | 1.82 s | 14.4° | 31.9° | 1.48 s, 1.39 m | 195% |
+| full FF + jerk (4× accel) | 900 / 1500 | 1.94 m/s | 2.32 s | 7.2° | 8.0° | 2.09 s, 2.32 m | 27% |
+
+- **Today the balance loop brakes the droid.** It works against the natural lean, so BB-8 reaches only 86% of its speed setpoint, and it accelerates and brakes slower than the ramps say. The ramps (1200 / 3000) were tuned with that brake in place.
+- **The speed term** removes the deficit (97% of the setpoint). It's the clear gain; for the same top speed `drive_speed_max` can come down by about 12%.
+- **The acceleration term without a jerk limit is harmful:** each start or end of a ramp steps the balance goal by up to 33°, the controller kicks, and the dome shear goes to 2× the magnet capacity. It only works with `driveJerk`, and then the braking ramp has to come down too (1500 instead of 3000).
+- **The head** is already steadied by the dome feedforward (6.3). Under strong acceleration the larger, now unresisted lean takes it further back. `fa_accel_to_dome` and `dome_accel_tau` were tuned for the resisted lean and would need tuning again together with the feedforward.
+
+Not done yet: tuning the head feedforward with the lean feedforward, and checking roll stability and slopes with it. The C++ simulator plugin (`Simulator/plugins/bb8`) doesn't have these options.
+
 ## 7. Firmware changes
 
 ### 7.1 Changes
