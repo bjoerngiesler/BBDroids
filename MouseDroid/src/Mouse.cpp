@@ -21,6 +21,9 @@ Result Mouse::initialize() {
     description_ = "Mouse droid";
     Serial1.begin(9600, SERIAL_8N1, RX_PIN, TX_PIN);
 
+    pinMode(LED_PIN, OUTPUT);
+    digitalWrite(LED_PIN, HIGH); // off
+
     // Servos to neutral right away
     attachServo(STEER_SERVO_PIN); attachServo(DRIVE_SERVO_PIN);
     writeServo(STEER_SERVO_PIN, 90); writeServo(DRIVE_SERVO_PIN, 90);
@@ -48,21 +51,27 @@ Result Mouse::initialize() {
     //    mixes; they are stored on the droid.
     receiver_->addInput(INPUT_NAME_SPEED, speed_, {AXIS_JOY_V, INTERP_LIN_CENTERED_INV}); // stick forward = drive forward
     receiver_->addInput(INPUT_NAME_TURN_RATE, turnRate_, {AXIS_JOY_H, INTERP_LIN_CENTERED_INV}); // stick right = turn right
-    for(uint8_t i=0; i<4; i++) {
-        receiver_->addInput("Sound" + std::to_string(i+1), [this, i](float val) { playSoundCB(val, i); },
-                            {AxisID(AXIS_BTN1 + i), INTERP_LIN_POSITIVE});
-    }
 
     // 3. Actions: what the droid can do besides driving. Remotes show them in a menu.
+    //    Sounds: tracks 1..14 on the DFPlayer's SD card as triggers, track 15 (siren) repeated while held.
     ActionRegistry& a = receiver_->actions();
-    a.group("Mouse").addTrigger("Trigger", [this]() { Serial.printf("Trigger pressed\n"); });
-    a.group("Mouse").addToggle("Toggle", [this](bool open) { Serial.printf("Toggle pressed: %s\n", (open ? "ON" : "OFF")); });
-    a.group("Mouse").addHold("Hold", [this](bool pressed) { Serial.printf("Hold pressed: %s\n", (pressed ? "YES" : "NO")); });
+    ActionGroup& sounds = a.group("Sounds");
+    for(int track = 1; track <= 14; track++) {
+        sounds.addTrigger("Sound" + std::to_string(track), [this, track]() { playSound(track); });
+    }
+    sounds.addHold("Siren", [this](bool held) {
+        bb::printf("Siren %s\n", held ? "on" : "off");
+        if(!soundOK_) return;
+        if(held) dfp.loop(15); else dfp.stop();
+    });
+    a.group("Mouse").addToggle("Lights", [](bool on) { digitalWrite(LED_PIN, on ? LOW : HIGH); });
 
     // 4. Parameters a remote can read and change
     ParameterGroup& drive = protocol_.parameters().group("Drive");
     drive.add("maxSpeed", maxSpeed_).range(0, 90).step(1).help("Drive servo deflection at full speed, degrees");
     drive.add("maxSteer", maxSteer_).range(0, 90).step(1).help("Steering servo deflection at full turn, degrees");
+    protocol_.parameters().group("Sound").add("volume", volume_).range(0, 30).step(1).help("DFPlayer volume, 0..30")
+        .onChange([this](bb::rmt::Parameter&, bb::rmt::Parameter::Source) { if(soundOK_) dfp.volume(volume_); });
 
     // 5. Keep pairing, mixes and parameters across restarts, in the ESP32's NVS. The protocol saves pairing and
     //    mixes by itself whenever they change, parameters when the remote saves them. Restore after adding inputs
@@ -87,7 +96,7 @@ Result Mouse::start(ConsoleStream *stream) {
         soundOK_ = false;
     } else {
         delay(5);
-        dfp.volume(30);
+        dfp.volume(volume_);
         delay(5);
         dfp.play(1);
         bb::printf("success.\n");
@@ -134,15 +143,9 @@ Result Mouse::handleConsoleCommand(const std::vector<String>& words, ConsoleStre
     return Subsystem::handleConsoleCommand(words, stream);
 }
 
-void Mouse::playSoundCB(float val, uint8_t snd) {
-    if(snd >= 4) return;
-    if(val > 0.5 && pressed_[snd] == false) {
-        pressed_[snd] = true;
-        bb::printf("Playing sound %d\n", snd);
-        if(soundOK_) dfp.play(snd);
-    } else if(val < 0.5 && pressed_[snd] == true) {
-        pressed_[snd] = false;
-    }
+void Mouse::playSound(int track) {
+    bb::printf("Playing sound %d\n", track);
+    if(soundOK_) dfp.play(track);
 }
 
 // Status for the remotes' display, ten times a second

@@ -25,7 +25,7 @@ public:
     Result sendTelemetry();
 
 protected:
-    void playSoundCB(float val, uint8_t snd);
+    void playSound(int track);
 
     DFPlayerMini_Fast dfp;
     MESPProtocol protocol_;
@@ -35,10 +35,10 @@ protected:
     // Inputs, written by the receiver. Speed: -1..1, forward positive. Turn rate: -1..1, left positive.
     // The library sets all inputs to their rest value (here 0) on link loss and E-stop.
     float speed_ = 0, turnRate_ = 0;
-    bool pressed_[4] = {false, false, false, false};
 
     // Parameters, tunable from a remote: servo deflection in degrees at full stick
     float maxSpeed_ = 90, maxSteer_ = 90;
+    int volume_ = 25; // DFPlayer volume, 0..30
 
     float lastSteer_ = -1, lastDrive_ = -1; // for printing changes only
 };
