@@ -35,22 +35,30 @@ void SERCOM3_Handler() {
 void initializeSubsystems() {
   Runloop::runloop.initialize();
   Console::console.initialize();
-  //WifiServer::server.initialize(WIFI_SSID, WIFI_WPA_KEY, WIFI_AP_MODE, DEFAULT_UDP_PORT, DEFAULT_TCP_PORT);
-  //WifiServer::server.setOTANameAndPassword("BB8-$MAC", "password");
+  // Wi-Fi console (telnet, port 23) and firmware updates over Wi-Fi ("wifi update", see LibBB BBWifiServer.h), for
+  // working on BB-8 with the ball closed. As an access point: channel 6, away from the XBee's channel 26 (2480 MHz).
+  WifiServer::server.initialize(WIFI_SSID.c_str(), WIFI_WPA_KEY.c_str(), WIFI_AP_MODE, DEFAULT_UDP_PORT, DEFAULT_TCP_PORT);
+  WifiServer::server.setAPChannel(6);
+  WifiServer::server.setUpdateAllowedCallback([](ConsoleStream* stream) {
+    if(BB8::bb8.isDriveOn()) {
+      stream->printf("Switch the drive off first: the update stops the droid for several seconds.\n");
+      return false;
+    }
+    return true;
+  });
 
   Servos::servos.initialize();
-  Servos::servos.setRequiredIds({DOME_HEADING_SERVO, DOME_ROLL_SERVO, DOME_PITCH_SERVO, BODY_ROLL_SERVO});
+  Servos::servos.setRequiredIds({BODY_ROLL_SERVO}); // the dome servos may be missing (dome off): the self test names them
   Servos::servos.setTorqueOffOnStop(true);
 
-  BB8::bb8.initialize(serialTXSerial);   // the XBee: Monaco over XBee (BBRemotes)
+  BB8::bb8.initialize(serialTXSerial);   // the XBee: Monaco over XBee (BBRemotes); unused in the Wi-Fi radio build
 }
 
 void startSubsystems() {
   Console::console.start();
-  //WifiServer::server.start();
+  WifiServer::server.start(Console::console.serialStream()); // in the Wi-Fi radio build already started by the droid
   bb::Servos::servos.start();
   BB8::bb8.start();
-  // if (!WifiServer::server.isStarted()) WifiServer::server.start();
 }
 
 void setup() {

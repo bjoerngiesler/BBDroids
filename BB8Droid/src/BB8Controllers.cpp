@@ -80,7 +80,10 @@ bb::Result BB8RollController::setControlOutput(float value) {
   // value is kp*err + ki*errI + controlOffset (offset is 0 for this controller)
   float kRate = effectiveKRate();
   float tilt = kff_*goal() + headTilt_ + value - kRate*rate_;
-  if(rollDebug_) {
+  // Every 10th cycle only (~10 lines/s): at 100 lines/s a slow Wi-Fi telnet link stalled the runloop (2026-12-31).
+  static uint8_t debugCount = 0;
+  if(rollDebug_ && ++debugCount >= 10) {
+    debugCount = 0;
     // -lastErrD_ is the roll rate derived from the filtered angle. It should
     // roughly match the gyro rate in sign and magnitude; if the sign is
     // opposite, the damping term pushes the wrong way.

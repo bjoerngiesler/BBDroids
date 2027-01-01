@@ -31,6 +31,12 @@ static void customAnalogWrite(uint8_t pin, uint8_t dutycycle) {
 }
 
 
+#if BB8_AUTOTUNE
+#define BB8_AUTOTUNE_HELP "\r\n        autotune drive|balance [<share>]|roll|stop|status  Autotune; balance keeps <share> of the goal speed (default 0.8). Values are proposals: store keeps them"
+#else
+#define BB8_AUTOTUNE_HELP ""
+#endif
+
 BB8::BB8(): 
     imu_(),
     driveMotor_(P_DRIVE_A, P_DRIVE_B, P_DRIVE_PWM, P_DRIVE_EN),
@@ -59,7 +65,8 @@ BB8::BB8():
           "        drive pwm|speed|position <val>  Set drive motor setpoint\r\n"
           "        estop [reset]                   Show whether the E-stop is latched, or clear it\r\n"
           "        mode off|roll|speed|speed_roll|pos|kiosk|calib  Set drive mode\r\n"
-          "        set_pixel <num> <r> <g> <b>     Set Neopixel <num> (1-3) to rgb color";
+          "        set_pixel <num> <r> <g> <b>     Set Neopixel <num> (1-3) to rgb color"
+          BB8_AUTOTUNE_HELP;
   started_ = false;
   operationStatus_ = RES_SUBSYS_NOT_STARTED;
 
@@ -105,14 +112,23 @@ Result BB8::initialize(Uart* remoteUart) {
   //balanceController_.setDebug(true);
   rollController_.setAutoUpdate(false);
   rollController_.setControlOffset(0.0);
-  rollController_.setOutputMapping(ROLL_REDUCTION, 180.0); // same mapping as roll_direct
   rollController_.setRollGoal(0.0);
   rollController_.setGoal(0.0);
 
-  // Monaco over XBee. Input names and default mixes as in the BB-8 simulation (BBDroids Simulator, plugins/bb8)
+  // Monaco over XBee (or UDP, BB8_RADIO_WIFI). Input names and default mixes as in the BB-8 simulation (BBDroids Simulator, plugins/bb8)
   // and D-O: axes 0-4 are the primary remote's stick and pots, 13 and 15 its buttons; SECONDARY_ADD + n the
   // secondary remote's.
+#if BB8_RADIO_WIFI
+  (void)remoteUart;
+  // Monaco over UDP needs the network up: the Wi-Fi server brings it up (BB8WifiSecrets.h); main.cpp initializes
+  // it before the droid.
+  MUDPProtocol::setNetworkSetupCallback([](MUDPProtocol&) {
+    return WifiServer::server.start(Console::console.serialStream()) == RES_OK;
+  });
+  protocol_.init("BB8Droid");
+#else
   protocol_.init("BB8Droid", DEFAULT_RCHAN, DEFAULT_RPAN, remoteUart);
+#endif
   protocol_.setBuilderId(BUILDER_ID);
   protocol_.setStationId(DROID_ID);
   protocol_.setDroidType(bb::rmt::DROID_TYPE_BALANCING_2AXIS); // goes out in discovery and with the model query
@@ -192,7 +208,9 @@ Result BB8::start(ConsoleStream *stream) {
   annealH_ = annealP_ = annealR_ = 0;
   remotePSlewed_ = remoteRSlewed_ = 0;
 
-  bb::Servos::servos.setControlMode(BODY_ROLL_SERVO, bb::Servos::CONTROL_POSITION);
+  // Offsets, ranges, profiles and the roll servo's mode (current limit) from the parameters: Servos::start() set
+  // every servo to plain position mode, and nothing else applies them at boot.
+  setServoParameters();
   bb::Servos::servos.switchTorque(bb::Servos::ID_ALL, true);
 
   return RES_OK;
@@ -286,6 +304,9 @@ Result BB8::stepDriveMotor() {
     return RES_OK;
   }
 
+#if BB8_AUTOTUNE
+  if(autotuneActive_) stepAutotune();   // may stop itself (done, aborted)
+#endif
   stepRemoteInput();
 
   float dt = Runloop::runloop.cycleTimeSeconds();
@@ -353,21 +374,25 @@ float BB8::domePitchAngle() {
     // The servo can only realize the automatic share up to its range. Subtracting more would make a head
     // that sits at its limit look like a remote "head back" command, and fa_dome_pitch_to_weight would then
     // push the pendulum further forward during strong acceleration (sim/README.md, section 6.4).
-    autoShare = constrain(autoShare, -params_.domePitchRange, params_.domePitchRange);
+    autoShare = constrain(autoShare, -params_.domePitchRange*DOME_PITCH_REDUCTION, params_.domePitchRange*DOME_PITCH_REDUCTION);
     servoDeg -= autoShare;
   }
   return servoDeg / DOME_PITCH_REDUCTION;
 }
 
 Result BB8::stepRollMotor() {
+  if(bb::Servos::servos.isStarted() && bb::Servos::servos.operationStatus() == RES_OK) stepRollTemperature();
   if(estopLatched()) return RES_OK;   // the servo holds its last position
 
   // Counterweight tilt that keeps the combined CoM in place when the dome moves sideways.
   float headTilt = params_.faDomeRollToWeight * domeRollAngle();
 
   if(params_.rollDirect) {
-    Servos::servos.setGoalPos(BODY_ROLL_SERVO, (rollController_.rawGoal() + headTilt) * ROLL_REDUCTION + 180.0);
+    Servos::servos.setGoalPos(BODY_ROLL_SERVO, (rollController_.rawGoal() + headTilt) * params_.bodyRollReduction + 180.0);
   } else {
+    // Speed-dependent pendulum range (roll_range_speed): software limit only, no servo traffic.
+    float r = params_.bodyRollRange * params_.bodyRollReduction * rollSpeedScale();
+    Servos::servos.setRange(BODY_ROLL_SERVO, 180 - r, 180 + r);
     rollController_.setHeadCompensation(headTilt);
     // Measured speed (not the setpoint): when braking, the setpoint drops before the droid slows down.
     rollController_.setSpeed(driveEncoder_.presentSpeed());
@@ -509,6 +534,7 @@ void BB8::setControlParameters() {
   balanceController_.reset();
 
   rollController_.setRollDebug(params_.rollDebug);
+  rollController_.setOutputMapping(params_.bodyRollReduction, 180.0); // same mapping as roll_direct
   rollController_.setRollParameters(params_.rollKp, params_.rollKi, params_.rollKd, params_.rollKff);
   rollController_.setReturnParameters(params_.rollIBleedTau, params_.rollReturnWindow);
   rollController_.setKdSpeedScheduling(params_.rollKdSpeed);
@@ -535,14 +561,25 @@ void BB8::setControlParameters() {
 
 void BB8::setServoParameters() {
   bb::Servos::servos.setOffset(BODY_ROLL_SERVO, params_.bodyRollOffset);
-  bb::Servos::servos.setRange(BODY_ROLL_SERVO, 180-(params_.bodyRollRange*ROLL_REDUCTION), 180+(params_.bodyRollRange*ROLL_REDUCTION));
+  bb::Servos::servos.setRange(BODY_ROLL_SERVO, 180-(params_.bodyRollRange*params_.bodyRollReduction), 180+(params_.bodyRollRange*params_.bodyRollReduction));
   bb::Servos::servos.setProfileVelocity(BODY_ROLL_SERVO, params_.bodyRollVel);
   bb::Servos::servos.setProfileAcceleration(BODY_ROLL_SERVO, params_.bodyRollAccel);
-  bb::Servos::servos.setLoadShutdownEnabled(BODY_ROLL_SERVO, true);
   bb::Servos::servos.setInverted(BODY_ROLL_SERVO, params_.bodyRollServoReverse);
+  bb::Servos::servos.setPIDValues(BODY_ROLL_SERVO, uint16_t(params_.bodyRollSrvKp), uint16_t(params_.bodyRollSrvKi), 0);
+  if(params_.bodyRollCurMax > 0) {
+    // Current-limited position mode: above body_roll_cur_max the servo gives way instead of tripping its overload
+    // shutdown. Overheating and electrical shock still switch it off.
+    rollCurApplied_ = rollCurLimit();
+    bb::Servos::servos.setGoalCur(BODY_ROLL_SERVO, rollCurApplied_);
+    bb::Servos::servos.setControlMode(BODY_ROLL_SERVO, bb::Servos::CONTROL_CURRENT_POSITION);
+    bb::Servos::servos.setShutdownMask(BODY_ROLL_SERVO, 0x14);
+  } else {
+    bb::Servos::servos.setControlMode(BODY_ROLL_SERVO, bb::Servos::CONTROL_POSITION);
+    bb::Servos::servos.setShutdownMask(BODY_ROLL_SERVO, 0x34);
+  }
 
   bb::Servos::servos.setOffset(DOME_PITCH_SERVO, params_.domePitchOffset);
-  bb::Servos::servos.setRange(DOME_PITCH_SERVO, 180-params_.domePitchRange, 180+params_.domePitchRange);
+  bb::Servos::servos.setRange(DOME_PITCH_SERVO, 180-params_.domePitchRange*DOME_PITCH_REDUCTION, 180+params_.domePitchRange*DOME_PITCH_REDUCTION); // range is at the dome
   bb::Servos::servos.setProfileVelocity(DOME_PITCH_SERVO, params_.domePitchVel);
   bb::Servos::servos.setInverted(DOME_PITCH_SERVO, params_.domePitchServoReverse);
 
@@ -552,7 +589,7 @@ void BB8::setServoParameters() {
   bb::Servos::servos.setInverted(DOME_HEADING_SERVO, params_.domeHeadingServoReverse);
 
   bb::Servos::servos.setOffset(DOME_ROLL_SERVO, params_.domeRollOffset);
-  bb::Servos::servos.setRange(DOME_ROLL_SERVO, 180-params_.domeRollRange, 180+params_.domeRollRange);
+  bb::Servos::servos.setRange(DOME_ROLL_SERVO, 180-params_.domeRollRange*DOME_ROLL_REDUCTION, 180+params_.domeRollRange*DOME_ROLL_REDUCTION); // range is at the dome
   bb::Servos::servos.setProfileVelocity(DOME_ROLL_SERVO, params_.domeRollVel);
   bb::Servos::servos.setInverted(DOME_ROLL_SERVO, params_.domeRollServoReverse);
 }
@@ -594,7 +631,124 @@ Result BB8::selfTest(ConsoleStream *stream) {
                                    BB8BattStatus::batt.voltage(BB8BattStatus::BATT_1), BB8BattStatus::batt.current(BB8BattStatus::BATT_1),
                                    BB8BattStatus::batt.voltage(BB8BattStatus::BATT_2), BB8BattStatus::batt.current(BB8BattStatus::BATT_2));
 
-  return RES_OK;
+  return motorTest(stream);
+}
+
+BB8::RampResult BB8::rampMotor(bb::DCMotor& mot, float sign, bool yaw, float target) {
+  RampResult res = {-1, 0, 0, 0, false};
+  BB8BattStatus::batt.updateCurrent();
+  float mAAtRest = BB8BattStatus::batt.current(BB8BattStatus::BATT_BOTH);
+  driveEncoder_.update();
+  float pos0 = driveEncoder_.presentPosition();
+  float angle = 0;
+  unsigned long last = micros();
+  float pwm;
+  for(pwm = ST_MOTOR_MIN_PWM; pwm <= ST_MOTOR_MAX_PWM; pwm += 1) {
+    mot.set(sign * pwm);
+    delay(10);
+    unsigned long now = micros();
+    float dt = (now - last) / 1e6f;
+    last = now;
+    BB8BattStatus::batt.updateCurrent();
+    float mA = BB8BattStatus::batt.current(BB8BattStatus::BATT_BOTH) - mAAtRest;
+    if(mA > res.peakMA) res.peakMA = mA;
+    if(yaw) {
+      float dp, dr, dh;
+      imu_.update();
+      if(imu_.getGyroMeasurement(dp, dr, dh)) angle += dh * dt;
+      res.moved = angle;
+    } else {
+      driveEncoder_.update();
+      res.moved = driveEncoder_.presentPosition() - pos0;
+    }
+    if(res.startPwm < 0 && fabsf(res.moved) > target * 0.1f) res.startPwm = pwm;
+    if(fabsf(res.moved) >= target) break;
+    if(mA > ST_ABORT_MILLIAMPS) { res.blocked = true; break; }
+  }
+  mot.set(0);
+  res.endPwm = pwm > ST_MOTOR_MAX_PWM ? ST_MOTOR_MAX_PWM : pwm;
+  delay(300);   // let it come to rest before the next ramp
+  return res;
+}
+
+void BB8::rampTest(bool yaw, int maxPwm, ConsoleStream *stream) {
+  Runloop::runloop.excuseOverrun();
+  bb::DCMotor& mot = yaw ? yawMotor_ : driveMotor_;
+  mot.setEnabled(true);
+  BB8BattStatus::batt.updateCurrent();
+  float mA0 = BB8BattStatus::batt.current(BB8BattStatus::BATT_BOTH);
+  driveEncoder_.update();
+  float pos0 = driveEncoder_.presentPosition(), angle = 0;
+  stream->printf("Ramp %s motor 0 -> %d -> 0 (20 ms per PWM step). PWM, encoder mm, gyro yaw deg, current mA above start:\n",
+                 yaw ? "yaw" : "drive", maxPwm);
+  unsigned long last = micros();
+  for(int i = 0; i <= 2 * maxPwm; i++) {
+    int pwm = i <= maxPwm ? i : 2 * maxPwm - i;
+    mot.set(pwm);
+    delay(20);
+    unsigned long now = micros();
+    float dt = (now - last) / 1e6f; last = now;
+    float dp, dr, dh;
+    imu_.update();
+    if(imu_.getGyroMeasurement(dp, dr, dh)) angle += dh * dt;
+    driveEncoder_.update();
+    if(i % 10 == 0) {
+      BB8BattStatus::batt.updateCurrent();
+      stream->printf("%4d %8.1f %7.1f %7.0f\n", pwm, driveEncoder_.presentPosition() - pos0, angle,
+                     BB8BattStatus::batt.current(BB8BattStatus::BATT_BOTH) - mA0);
+    }
+  }
+  mot.set(0);
+  if(yaw) mot.setEnabled(false);
+  stream->printf("Ramp done.\n");
+}
+
+Result BB8::motorTest(ConsoleStream *stream) {
+  (void)stream;
+  BB8BattStatus::batt.updateVoltage();
+  float v = BB8BattStatus::batt.voltage(BB8BattStatus::BATT_1);
+  if(v < ST_MOTOR_MIN_VOLTAGE) {
+    Console::console.printfBroadcast("Motor test skipped: battery 1 at %.1fV, no motor power.\n", v);
+    return RES_OK;
+  }
+  Result result = RES_OK;
+
+  // Drive motor: forward until the encoder has seen ST_DRIVE_DISTANCE, then back
+  driveMotor_.setEnabled(true);
+  RampResult fwd = rampMotor(driveMotor_, 1, false, ST_DRIVE_DISTANCE);
+  RampResult back = rampMotor(driveMotor_, -1, false, ST_DRIVE_DISTANCE);
+  Console::console.printfBroadcast("Drive motor: forward %.0f mm (moved from PWM %.0f, ramp ended at %.0f), back %.0f mm (from PWM %.0f, ended at %.0f), peak current %.0f / %.0f mA above rest.\n",
+    fwd.moved, fwd.startPwm, fwd.endPwm, back.moved, back.startPwm, back.endPwm, fwd.peakMA, back.peakMA);
+  if(fwd.blocked || back.blocked) {
+    Console::console.printfBroadcast("Drive motor: current over %.0f mA: blocked?\n", ST_ABORT_MILLIAMPS);
+    result = RES_SUBSYS_HW_DEPENDENCY_MISSING;
+  } else if(fabsf(fwd.moved) < ST_DRIVE_DISTANCE * 0.5f || fabsf(back.moved) < ST_DRIVE_DISTANCE * 0.5f) {
+    float peak = fwd.peakMA > back.peakMA ? fwd.peakMA : back.peakMA;
+    Console::console.printfBroadcast(peak > 300 ? "Drive motor: draws current but no encoder ticks: encoder not connected?\n"
+                                                : "Drive motor: no encoder ticks and hardly any current: motor not powered or not connected?\n");
+    result = RES_SUBSYS_HW_DEPENDENCY_MISSING;
+  } else if(fwd.moved < 0 && back.moved > 0) {
+    Console::console.printfBroadcast("Drive motor: encoder counts backwards: motor or encoder reversed.\n");
+    result = RES_SUBSYS_HW_DEPENDENCY_MISSING;
+  } else {
+    Console::console.printfBroadcast("Drive motor OK.\n");
+  }
+
+  // Yaw motor: no encoder, the gyro has to see the rotation
+  yawMotor_.setEnabled(true);
+  RampResult left = rampMotor(yawMotor_, 1, true, ST_YAW_ANGLE);
+  RampResult right = rampMotor(yawMotor_, -1, true, ST_YAW_ANGLE);
+  yawMotor_.setEnabled(false);
+  Console::console.printfBroadcast("Yaw motor: +PWM %.1f deg (moved from PWM %.0f, ramp ended at %.0f), -PWM %.1f deg (from PWM %.0f, ended at %.0f), peak current %.0f / %.0f mA above rest.\n",
+    left.moved, left.startPwm, left.endPwm, right.moved, right.startPwm, right.endPwm, left.peakMA, right.peakMA);
+  if(fabsf(left.moved) < ST_YAW_ANGLE * 0.5f || fabsf(right.moved) < ST_YAW_ANGLE * 0.5f) {
+    float peak = left.peakMA > right.peakMA ? left.peakMA : right.peakMA;
+    Console::console.printfBroadcast(peak > 300 ? "Warning: yaw motor draws current but the gyro sees no rotation (blocked, or the IMU doesn't turn with it?)\n"
+                                                : "Warning: yaw motor: no rotation and hardly any current: not powered or not connected?\n");
+  } else {
+    Console::console.printfBroadcast("Yaw motor OK (positive PWM turns %s).\n", left.moved > 0 ? "left" : "right");
+  }
+  return result;
 }
 
 Result BB8::servoTest(ConsoleStream *stream) {
@@ -609,27 +763,27 @@ Result BB8::servoTest(ConsoleStream *stream) {
   setServoParameters();
   bb::Servos::servos.switchTorque(Servos::ID_ALL, true);
 
-  if(bb::Servos::servos.home(BODY_ROLL_SERVO, 5.0, 95, stream) != RES_OK) {
-    Console::console.printfBroadcast("Homing body roll servo failed!\n");
-    return RES_SUBSYS_HW_DEPENDENCY_MISSING;
-  }   
-  rollController_.setRollGoal(0.0);
-  rollController_.setGoal(0.0);
-
-  if(bb::Servos::servos.home(DOME_PITCH_SERVO, 5.0, 50, stream) != RES_OK) {
-    Console::console.printfBroadcast("Homing dome pitch failed!\n");
-    return RES_SUBSYS_HW_DEPENDENCY_MISSING;
+  // Home all four slowly (each to the middle of its range, offset included) and report each, instead of stopping at
+  // the first: a missing or stuck servo is named. Body roll first, with a higher load limit (it carries the dome
+  // weight). Only the body roll servo is required; missing dome servos (dome off) are reported and skipped.
+  static const float HOME_VEL = 2.0f;   // rev/min, about 12 deg/s
+  struct { int id; const char* name; unsigned int maxLoad; } servos[] = {
+    {BODY_ROLL_SERVO, "body roll", 95}, {DOME_PITCH_SERVO, "dome pitch", 50},
+    {DOME_ROLL_SERVO, "dome roll", 50}, {DOME_HEADING_SERVO, "dome heading", 50} };
+  bool allOK = true;
+  for(auto& sv: servos) {
+    if(!bb::Servos::servos.hasServoWithID(sv.id)) {
+      Console::console.printfBroadcast("Servo %d (%s) not found%s\n", sv.id, sv.name, sv.id == BODY_ROLL_SERVO ? "!" : " (dome off?): skipped.");
+      if(sv.id == BODY_ROLL_SERVO) allOK = false;
+    } else if(bb::Servos::servos.home(sv.id, HOME_VEL, sv.maxLoad, stream) != RES_OK) {
+      Console::console.printfBroadcast("Homing servo %d (%s) failed!\n", sv.id, sv.name);
+      allOK = false;
+    } else {
+      Console::console.printfBroadcast("Servo %d (%s) homed.\n", sv.id, sv.name);
+    }
+    if(sv.id == BODY_ROLL_SERVO) { rollController_.setRollGoal(0.0f); rollController_.setGoal(0.0f); }
   }
-
-  if(bb::Servos::servos.home(DOME_ROLL_SERVO, 5.0, 50, stream) != RES_OK) {
-    Console::console.printfBroadcast("Homing dome roll servo failed!\n");
-    return RES_SUBSYS_HW_DEPENDENCY_MISSING;
-  }
-
-  if(bb::Servos::servos.home(DOME_HEADING_SERVO, 5.0, 50, stream) != RES_OK) {
-    Console::console.printfBroadcast("Homing dome heading servo failed!\n");
-    return RES_SUBSYS_HW_DEPENDENCY_MISSING;
-  }
+  if(!allOK) return RES_SUBSYS_HW_DEPENDENCY_MISSING;
 
   servosOK_ = true;
   Console::console.printfBroadcast("Servos OK.\n");
@@ -675,10 +829,13 @@ void BB8::printExtendedStatus(ConsoleStream *stream) {
     stream->printf(", batt2 n/a");
   }
 
-  stream->printf(", roll servo max load %f\n", maxRollLoad_);
+  stream->printf(", roll servo max load %f, temp %dC, current limit %.0fmA, built " __DATE__ " " __TIME__ "\n", maxRollLoad_, rollTemp_, rollCurApplied_);
 }
 
 void BB8::switchDrive(DriveMode mode) {
+#if BB8_AUTOTUNE
+  if(mode == DRIVE_OFF && autotuneActive_) stopAutotune("drive switched off", false);
+#endif
   if(mode != DRIVE_OFF && estopLatched()) {
     LOG(LOG_ERROR, "E-stop latched, drive stays off\n");
     return;
@@ -727,6 +884,13 @@ void BB8::switchDrive(DriveMode mode) {
 
 // The remotes' inputs, once per control cycle (the receiver updates them in protocol_.step())
 void BB8::stepRemoteInput() {
+#if BB8_AUTOTUNE
+  if(autotuneActive_) {   // the autotune drives (velocity mode, its speed and roll goals); no auto position
+    velGoal_ = constrain(autotuneCmd_.vel, -params_.driveSpeedMax, params_.driveSpeedMax);
+    rollController_.setRollGoal(constrain(autotuneCmd_.rollGoal, -params_.rollAngleMax, params_.rollAngleMax));
+    return;
+  }
+#endif
   if(!commOK_) {   // remote lost (commTimeoutCB switched the drive off): bring the body back upright
     rollController_.setRollGoal(0.0f);
     return;
@@ -765,7 +929,42 @@ void BB8::stepRemoteInput() {
   }
 
   // In roll_direct mode the servo is commanded from stepRollMotor() using this goal.
-  rollController_.setRollGoal(-remTurn_ * params_.rollAngleMax);
+  rollController_.setRollGoal(-remTurn_ * params_.rollAngleMax * rollSpeedScale());
+}
+
+// 1 up to roll_range_speed, then roll_range_speed / |measured speed|: scales the pendulum range and the stick's lean goal.
+float BB8::rollCurLimit() {
+  if(rollTemp_ < 0 || rollTemp_ <= params_.rollTempStart) return params_.bodyRollCurMax;
+  float hot = std::min(params_.rollCurHot, params_.bodyRollCurMax);
+  if(rollTemp_ >= params_.rollTempEnd || params_.rollTempEnd <= params_.rollTempStart) return hot;
+  float f = (rollTemp_ - params_.rollTempStart) / (params_.rollTempEnd - params_.rollTempStart);
+  return params_.bodyRollCurMax + f * (hot - params_.bodyRollCurMax);
+}
+
+// Once a second: read the roll servo's temperature and derate its current limit (one bus read, ~0.5 ms).
+void BB8::stepRollTemperature() {
+  if(millis() - rollTempMillis_ < 1000) return;
+  rollTempMillis_ = millis();
+  int t = bb::Servos::servos.readTemperature(BODY_ROLL_SERVO);
+  if(t < 0) return;   // keep the last value; the servo subsystem reports bus trouble itself
+  rollTemp_ = t;
+  if(params_.bodyRollCurMax <= 0) return;
+  float lim = rollCurLimit();
+  if(fabsf(lim - rollCurApplied_) >= 20) {
+    rollCurApplied_ = lim;
+    bb::Servos::servos.setGoalCur(BODY_ROLL_SERVO, lim);
+  }
+  bool derated = lim < params_.bodyRollCurMax;
+  if(derated != rollDerated_) {
+    rollDerated_ = derated;
+    Console::console.printfBroadcast(derated ? "Roll servo at %dC: current limit reduced to %.0fmA\n" : "Roll servo at %dC: full current limit %.0fmA\n", rollTemp_, rollCurApplied_);
+  }
+}
+
+float BB8::rollSpeedScale() {
+  if(params_.rollRangeSpeed <= 0) return 1.0f;
+  float v = fabsf(driveEncoder_.presentSpeed());
+  return v > params_.rollRangeSpeed ? params_.rollRangeSpeed / v : 1.0f;
 }
 
 // Drive button, on press: primary toggles the drive between off and velocity (or auto position, if
@@ -835,7 +1034,43 @@ Result BB8::handleConsoleCommand(const std::vector<String> &words, ConsoleStream
   }
 
   // these two move the motor and the servos
-  if((words[0] == "selftest" || words[0] == "drive") && estopLatched()) return RES_CMD_FAILURE;
+  if((words[0] == "selftest" || words[0] == "drive" || words[0] == "autotune") && estopLatched()) return RES_CMD_FAILURE;
+
+#if BB8_AUTOTUNE
+  if(words[0] == "autotune") {
+    if(words.size() < 2 || words.size() > 3) return RES_CMD_INVALID_ARGUMENT_COUNT;
+    if(words[1] == "stop") { stopAutotune("stopped"); return RES_OK; }
+    if(words[1] == "status") {
+      BB8Autotune::Params a = autotuneActive_ ? autotune_.params() : autotuneParamsNow();
+      stream->printf("Autotune %s. drive kp %.3f ki %.3f | balance kp %.1f kd %.2f | accel %.0f decel %.0f | roll kp %.2f ki %.2f kd %.2f\n",
+                     autotuneActive_ ? "running" : "not running", a.driveKp, a.driveKi, a.balKp, a.balKd, a.accel, a.decel,
+                     a.rollKp, a.rollKi, a.rollKd);
+      return RES_OK;
+    }
+    BB8Autotune::Phase ph;
+    float share = 0.8f;
+    if(words[1] == "drive") ph = BB8Autotune::DRIVE_LOOP;
+    else if(words[1] == "balance") ph = BB8Autotune::BALANCE;
+    else if(words[1] == "roll") ph = BB8Autotune::ROLL;
+    else return RES_CMD_INVALID_ARGUMENT;
+    if(words.size() == 3) {
+      if(ph != BB8Autotune::BALANCE) return RES_CMD_INVALID_ARGUMENT_COUNT;
+      share = words[2].toFloat();
+      if(share < 0.5f || share > 0.98f) return RES_CMD_INVALID_ARGUMENT;
+    }
+    return startAutotune(ph, share, stream);
+  }
+#endif
+
+  if(words[0] == "ramp") {   // bb8 ramp drive|yaw <max>: PWM 0 -> max -> 0, no voltage check (bench test)
+    if(words.size() != 3) return RES_CMD_INVALID_ARGUMENT_COUNT;
+    bool yaw = words[1] == "yaw";
+    if(!yaw && words[1] != "drive") return RES_CMD_INVALID_ARGUMENT;
+    int maxPwm = words[2].toInt();
+    if(maxPwm < 1 || maxPwm > 255) return RES_CMD_INVALID_ARGUMENT;
+    rampTest(yaw, maxPwm, stream);
+    return RES_OK;
+  }
 
   if(words[0] == "selftest") {
     if(words.size() != 1) return RES_CMD_INVALID_ARGUMENT_COUNT;
@@ -986,6 +1221,93 @@ void BB8::setLEDBrightness(uint8_t brightness) {
 // The parameters, in BBRemotes' registry: groups, names, ranges and steps as in the BB-8 simulation (BBDroids
 // Simulator, plugins/bb8/BB8Plugin.cpp), so its parameter list and the droid's are the same. Names have at most
 // 17 characters; where the old firmware name was longer, it's in the help text.
+#if BB8_AUTOTUNE
+// ---- Autotune
+
+void bb8AutotuneLog(const char* line) { Console::console.printfBroadcast("Autotune: %s\n", line); }
+
+BB8Autotune::Params BB8::autotuneParamsNow() const {
+  return BB8Autotune::Params{params_.driveSpeedKp, params_.driveSpeedKi, params_.balKp, params_.balKd, params_.driveAccelMax,
+                             params_.driveDecelMax, params_.rollKp, params_.rollKi, params_.rollKd,
+                             0, 0, 0};   // no lean feedforward / S-curve in the firmware yet (BALANCE_FF: simulator only)
+}
+
+Result BB8::startAutotune(BB8Autotune::Phase phase, float speedShare, ConsoleStream* stream) {
+  if(autotuneActive_) { stream->printf("Autotune already running (bb8 autotune stop)\n"); return RES_CMD_FAILURE; }
+  if(estopLatched() || !imu_.available()) { stream->printf("E-stop latched or no IMU\n"); return RES_CMD_FAILURE; }
+  if(mode_ == MODE_OFF) { stream->printf("Mode is off (servos without torque)\n"); return RES_CMD_FAILURE; }
+  if(phase == BB8Autotune::BALANCE_FF) { stream->printf("Balance with feedforward: not in the firmware yet\n"); return RES_CMD_FAILURE; }
+  if(params_.rollDirect || !servosOK_) {
+    if(phase == BB8Autotune::ROLL) { stream->printf("Roll: needs the servos and the roll controller (roll_direct off)\n"); return RES_CMD_FAILURE; }
+  }
+  autotuneSavedMode_ = driveMode_;
+  // Velocity mode for the whole run: the autotune commands speeds, and auto position between its trials would move
+  // the droid
+  switchDrive(DRIVE_VEL);
+  if(driveMode_ != DRIVE_VEL) return RES_CMD_FAILURE;
+  autotune_.limits.follow = speedShare;
+  autotune_.start(phase, autotuneParamsNow());
+  autotuneCmd_ = BB8Autotune::Command{0, 0};
+  autotuneDiv_ = 0;
+  autotuneActive_ = true;
+  return RES_OK;
+}
+
+void BB8::stopAutotune(const char* why, bool restoreMode) {
+  if(!autotuneActive_) return;
+  autotuneActive_ = false;      // first: switchDrive() below must not come back here
+  if(autotune_.phase() != BB8Autotune::DONE && autotune_.phase() != BB8Autotune::ABORTED) {
+    Console::console.printfBroadcast("Autotune stopped: %s\n", why);
+    autotune_.stop();
+  }
+  velGoal_ = 0;
+  rollController_.setRollGoal(0);
+  if(restoreMode && !estopLatched()) switchDrive(autotuneSavedMode_);
+}
+
+void BB8::applyAutotuneParams(const BB8Autotune::Params& a) {
+  params_.driveSpeedKp = a.driveKp; params_.driveSpeedKi = a.driveKi; params_.balKp = a.balKp; params_.balKd = a.balKd;
+  params_.driveAccelMax = a.accel; params_.driveDecelMax = a.decel;
+  params_.rollKp = a.rollKp; params_.rollKi = a.rollKi; params_.rollKd = a.rollKd;
+  // the gains only: setControlParameters() would reset the controllers in the middle of a trial
+  driveController_.setControlParameters(params_.driveSpeedKp, params_.driveSpeedKi, params_.driveSpeedKd);
+  if(params_.driveSpeedKi > 0) {
+    float errIMax = params_.driveSpeedIMax / (params_.driveSpeedKi * driveEncoder_.controlGain());
+    driveController_.setIBounds(-errIMax, errIMax);
+  } else {
+    driveController_.setIBounds(0, 0);
+  }
+  balanceController_.setControlParameters(params_.balKp, params_.balKi, params_.balKd);
+  rollController_.setRollParameters(params_.rollKp, params_.rollKi, params_.rollKd, params_.rollKff);
+}
+
+// Called from stepDriveMotor() (100 Hz); the autotune runs at 50 Hz. Its command goes into the setpoints in
+// stepRemoteInput().
+void BB8::stepAutotune() {
+  if(++autotuneDiv_ < 2) return;
+  autotuneDiv_ = 0;
+  float p, r, h;
+  imu_.getFilteredPRH(p, r, h);   // r: the roll controller's input (IMU_ROLL), so a roll goal is in the same axis
+  // The roll servo's present current / load, raw: 0.1 % units on load-type X servos, ~2.7 mA on XM/XH (stall ~850
+  // at 12 V), so /1000 is about the share of stall torque in both
+  float load = servosOK_ ? fabsf(Servos::servos.load(BODY_ROLL_SERVO)) / 1000.0f : 0;
+  float dp, dr, dh;
+  imu_.getGyroMeasurement(dp, dr, dh);   // sign of d(pitch)/dt: check on BB-8 (only BALANCE_FF uses it)
+  BB8Autotune::Sensors s{millis() / 1000.0f, driveEncoder_.presentSpeed(), driveEncoder_.presentPosition(), p, r,
+                         driveMotor_.present(), velRamped_, load, accelCmdFilt_ * 1000, dp, domePitchAngle()};
+  autotuneCmd_ = autotune_.step(s);
+  if(autotune_.paramsChanged()) applyAutotuneParams(autotune_.params());
+  if(autotune_.phase() == BB8Autotune::DONE || autotune_.phase() == BB8Autotune::ABORTED) {
+    const BB8Autotune::Params& a = autotune_.params();
+    Console::console.printfBroadcast("Autotune %s: drive kp %.3f ki %.3f | balance kp %.1f kd %.2f | roll kp %.2f ki %.2f kd %.2f "
+                                     "(in use now, not stored: \"store\" keeps them)\n",
+                                     autotune_.phase() == BB8Autotune::DONE ? "done" : "aborted",
+                                     a.driveKp, a.driveKi, a.balKp, a.balKd, a.rollKp, a.rollKi, a.rollKd);
+    stopAutotune("finished");
+  }
+}
+#endif // BB8_AUTOTUNE
+
 void BB8::registerParameters() {
   using bb::rmt::ParameterGroup;
   using bb::rmt::ParameterRegistry;
@@ -1026,21 +1348,29 @@ void BB8::registerParameters() {
   roll.add("roll_shaper_t", p.rollShaperT).range(0, 4).step(0.05).help("Roll goal input shaper period in seconds (max 4)");
   roll.add("roll_angle_max", p.rollAngleMax).range(0, 30).step(0.5).help("Maximum roll angle settable by remote");
   roll.add("roll_direct", p.rollDirect).help("Direct roll servo control instead of the roll controller");
-  roll.add("roll_inhibit", p.rollInhibit).help("Inhibit roll controller output (but continue updating, for debugging)");
+  roll.add("roll_inhibit", p.rollInhibit).help("Inhibit roll controller output (but continue updating). Default true while testing");
   roll.add("roll_debug", p.rollDebug).help("Debug output from the roll controller");
   roll.add("roll_torque_pct", p.rollTorquePercent).range(0, 100).step(1).help("Abort roll motion if this percentage of torque is exceeded (was roll_torque_percent)");
-  roll.add("body_roll_range", p.bodyRollRange).range(0, 40).step(0.5).help("Body roll servo plus-minus range, degrees");
+  roll.add("body_roll_range", p.bodyRollRange).range(0, 40).step(0.5).help("Body roll plus-minus range, pendulum degrees (servo degrees = range x body_roll_ratio)");
+  roll.add("body_roll_cur_max", p.bodyRollCurMax).range(0, 2300).step(50).help("Roll servo current limit in mA (current-limited position mode, overload shutdown off); 0 = plain position mode");
+  roll.add("body_roll_srv_kp", p.bodyRollSrvKp).range(0, 16000).step(100).help("Roll servo's own position P gain (servo units, default 800): stiffness in current-limited mode");
+  roll.add("body_roll_srv_ki", p.bodyRollSrvKi).range(0, 16000).step(10).help("Roll servo's own position I gain (servo units, default 0)");
+  roll.add("roll_temp_start", p.rollTempStart).range(20, 80).step(1).help("Roll servo temperature (C) above which body_roll_cur_max is reduced");
+  roll.add("roll_temp_end", p.rollTempEnd).range(20, 80).step(1).help("Roll servo temperature (C) at which the limit is down to roll_cur_hot (servo shuts down at 80)");
+  roll.add("roll_cur_hot", p.rollCurHot).range(0, 2300).step(50).help("Roll servo current limit (mA) at roll_temp_end and above");
+  roll.add("roll_range_speed", p.rollRangeSpeed).range(0, 3000).step(50).help("Above this speed (mm/s) the roll range and lean goal shrink by roll_range_speed/|speed| (0 = off)");
+  roll.add("body_roll_ratio", p.bodyRollReduction).range(0.5, 4).step(0.05).help("Servo degrees per degree of pendulum tilt (linkage ratio)");
   roll.add("body_roll_offset", p.bodyRollOffset).range(-20, 20).step(0.5).help("Body roll servo offset, degrees");
   roll.add("body_roll_vel", p.bodyRollVel).range(0, 1000).step(10).help("Velocity for roll servo (Dynamixel units)");
   roll.add("body_roll_accel", p.bodyRollAccel).range(0, 200).step(1).help("Acceleration for roll servo (Dynamixel units)");
   roll.add("body_roll_rev", p.bodyRollServoReverse).help("Reverse the body roll servo (was body_roll_servo_reverse)");
 
   ParameterGroup& dome = ParameterRegistry::global().group("dome");
-  dome.add("dome_pitch_range", p.domePitchRange).range(0, 90).step(1).help("Dome pitch servo plus-minus range, degrees");
+  dome.add("dome_pitch_range", p.domePitchRange).range(0, 90).step(1).help("Dome pitch plus-minus range at the dome (after the 2:1 Bowden), degrees");
   dome.add("dome_pitch_offset", p.domePitchOffset).range(-20, 20).step(0.5).help("Dome pitch servo offset, degrees");
   dome.add("dome_pitch_vel", p.domePitchVel).range(0, 1000).step(10).help("Velocity for dome pitch servo (Dynamixel units)");
   dome.add("dome_pitch_rev", p.domePitchServoReverse).help("Reverse the dome pitch servo (was dome_pitch_servo_reverse)");
-  dome.add("dome_roll_range", p.domeRollRange).range(0, 45).step(1).help("Dome roll servo plus-minus range, degrees");
+  dome.add("dome_roll_range", p.domeRollRange).range(0, 45).step(1).help("Dome roll plus-minus range at the dome (after the 2:1 Bowden), degrees");
   dome.add("dome_roll_offset", p.domeRollOffset).range(-20, 20).step(0.5).help("Dome roll servo offset, degrees");
   dome.add("dome_roll_vel", p.domeRollVel).range(0, 1000).step(10).help("Velocity for dome roll servo (Dynamixel units)");
   dome.add("dome_roll_rev", p.domeRollServoReverse).help("Reverse the dome roll servo (was dome_roll_servo_reverse)");

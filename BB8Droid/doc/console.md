@@ -11,6 +11,11 @@ code. Some of them, like `mode`, are left over from older firmware and will chan
 Connect BB-8's main board (an Arduino MKR WiFi 1010, like D-O's) to your computer by USB and open a serial monitor.
 The speed setting doesn't matter. In VS Code with PlatformIO, that's the plug icon in the bottom bar.
 
+Over Wi-Fi: BB-8 joins the network in [include/BB8WifiSecrets.h](../include/BB8WifiSecrets.h) (or opens it as an
+access point on channel 6). Connect with `telnet <BB-8's IP> 23` (or `nc <BB-8's IP> 23`; with `nc`, press Return
+once before the greeting appears). `wifi status` on the USB console shows the IP address. One Wi-Fi client at a time;
+the console works the same as over USB. (New in this firmware, not yet tested on BB-8.)
+
 **Don't** use the 1200 baud "touch" to restart the board (some tools do it before an upload). On the MKR it erases the
 start of the firmware, and then the board must be flashed again.
 
@@ -35,8 +40,8 @@ is stored right away.
 
 ## Subsystems
 
-BB-8's firmware consists of four subsystems: `bb8` (BB-8 itself), `servos` (the Dynamixel servos), `runloop` (the main
-loop) and `console`. The console sends a command that starts with a subsystem's name to that subsystem. Every subsystem
+BB-8's firmware consists of five subsystems: `bb8` (BB-8 itself), `servos` (the Dynamixel servos), `runloop` (the main
+loop), `console` and `wifi` (Wi-Fi, the Wi-Fi console and firmware updates). The console sends a command that starts with a subsystem's name to that subsystem. Every subsystem
 understands these:
 
 | Command | What it does |
@@ -68,6 +73,24 @@ understands these:
 The other modes (`roll`, `speed`, `pos`, `kiosk`, `calib`) are accepted, but at the moment they behave like
 `speed_roll`. `bb8 drive` is refused while the E-stop is latched.
 
+**Autotune.** It tunes the drive speed loop, the balance controller and the body roll controller. BB-8 stands on the
+floor, balancing, with free space around it; keep the E-stop in hand. It runs in velocity mode without auto position
+and ignores the remote's drive and roll inputs; the E-stop, a lost remote, switching the drive off (drive button,
+`bb8 mode off`) and `bb8 autotune stop` stop it. It is refused while the E-stop is latched, in mode `off`, without an IMU, and the roll
+phase also without servos or with `roll_direct` on. The values it finds are in use afterwards but not stored: `store`
+keeps them, a restart forgets them. Try it in the Simulator first (Autotune in the Drive panel); run the phases in this
+order.
+
+| Command | What it does |
+|---|---|
+| `bb8 autotune drive` | About 1.5 m free in front and behind. Drives forward, stops, drives back, stops, again and again: raises the drive speed kp until the motor chatters, then the ki until BB-8 rocks or swings more after a stop, and keeps a margin below both. About 2 to 3 minutes. |
+| `bb8 autotune balance [<share>]` | About 2 m free in front and behind. The same kind of trials: searches balance kp / kd for the least swing after starting and stopping, as long as BB-8 still reaches `<share>` of the goal speed (0.5 to 0.98, default 0.8). A higher balance kp swings less but holds BB-8 back more, so `<share>` is your choice between a calm dome and top speed. The speed ramp stays as it is. About 2 to 3 minutes. |
+| `bb8 autotune roll` | Standing: leans BB-8 8 degrees left and right and searches roll kp / ki / kd for the fastest settling, within limits for overshoot, roll servo load and leftover wobble. About 2 to 3 minutes, up to 8 from values far off. |
+| `bb8 autotune stop` | Stop it; the last good values stay. |
+| `bb8 autotune status` | Whether it runs, and the values in use. |
+
+The log lines (`Autotune: ...`) go to all consoles. A build with `-DBB8_AUTOTUNE=0` leaves it out (about 12 KB).
+
 ### servos
 
 The servo IDs: 1 dome heading, 2 dome roll, 3 dome pitch, 4 body roll. `all` means all servos where the table shows it.
@@ -92,6 +115,15 @@ These commands bypass BB-8's dome and roll control; switch the drive off first.
 | `runloop timing` | How long each subsystem and the whole cycle took over the last second: mean, standard deviation, min and max in µs, plus the overruns. |
 | `runloop running_status on\|off` | Print the timing continuously. |
 | `runloop suppress_overrun on\|off` | Hide the "overrun" messages. |
+
+### wifi
+
+| Command | What it does |
+|---|---|
+| `wifi status` | Network or access point, IP address, Wi-Fi module firmware, connected console client. |
+| `wifi update <url> <size> <crc32>` | Firmware update over Wi-Fi, for working on BB-8 with the ball closed. The Wi-Fi module downloads the file into its own flash; BB-8 checks its size and CRC32 and restarts, and a second-stage bootloader (Arduino's SNU) installs it. Nothing is installed if the download is incomplete or the checksum is wrong. Refused while the drive is on. Use the helper instead of typing it: `BBDroids/Utilities/wifi_update.py <BB-8's IP> .pio/build/mkrwifi1010/firmware.bin`. |
+
+The first firmware with this feature must be flashed over USB. Not yet tested on BB-8.
 
 ### Subsystem settings
 

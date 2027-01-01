@@ -12,15 +12,34 @@ static const uint8_t       DROID_ID = 0;
 
 static const float BODY_CIRCUMFERENCE             = 2*M_PI*253.0;
 static const float DRIVE_MOTOR_TICKS_PER_TURN     = 4776.384;
+
+// Self test of the motors (BB8::motorTest()): PWM ramps from MIN up, one step per 10 ms, until the drive encoder has
+// moved ST_DRIVE_DISTANCE mm or the gyro has seen ST_YAW_ANGLE degrees of yaw, then the same back. Skipped below
+// ST_MOTOR_MIN_VOLTAGE on battery 1 (USB alone powers the board, not the motors).
+static const float ST_MOTOR_MIN_PWM     = 20;
+static const float ST_MOTOR_MAX_PWM     = 220;
+static const float ST_DRIVE_DISTANCE    = 30;    // mm
+static const float ST_YAW_ANGLE         = 5;     // deg
+static const float ST_ABORT_MILLIAMPS   = 3000;  // above the current at rest: stop the ramp
+static const float ST_MOTOR_MIN_VOLTAGE = 6.0;
 static const float DRIVE_MOTOR_MAX_SPEED_MM_PER_S = 2000.0;
-static const float ROLL_REDUCTION                 = 1.0;  // servo degrees per degree of pendulum tilt. Servo now coupled 1:1 (old cable drive was 80/22).
 static const float DOME_ROLL_REDUCTION            = 2.0;  // dome roll servo degrees per degree of dome motion around sphere center
-static const float DOME_PITCH_REDUCTION           = 2.0;  // ASSUMPTION (same as roll) - dome pitch servo degrees per degree of dome motion around sphere center. Please measure.
+static const float DOME_PITCH_REDUCTION           = 2.0;  // dome pitch servo degrees per degree of dome motion around sphere center (2:1 Bowden, like roll)
 static const float ROLL_RATE_FILTER_CUTOFF        = 15.0; // Hz, low-pass on gyro roll rate used for damping
 
 struct BB8Params {
   // Motion Limits
-  float bodyRollRange     = 25.0; // in the station don't go beyond 25, in the droid 30 is OK
+  float bodyRollRange     = 23.0; // pendulum degrees (23: contact at about +-26 with the 1:1 linkage, 2026-12-31) (servo degrees = range * body_roll_ratio). In the station don't go beyond 25, in the droid 30 is OK
+  float bodyRollCurMax    = 2200; // mA, body_roll_cur_max: roll servo runs in current-limited position mode and gives way above this
+  float rollTempStart     = 60;   // deg C, roll_temp_start: above this servo temperature body_roll_cur_max is reduced linearly...
+  float rollTempEnd       = 75;   // deg C, roll_temp_end: ...down to roll_cur_hot at this temperature (servo shuts down at 80)
+  float rollCurHot        = 500;  // mA, roll_cur_hot
+  float bodyRollSrvKp     = 1600; // body_roll_srv_kp: the roll servo's own position P gain (XM430 default 800; 1600 chosen 2026-12-31, 1800+ wiggles)
+  float bodyRollSrvKi     = 0;    // body_roll_srv_ki: its position I gain (default 0)
+                                  // (XM430-W350 stall ~2300 mA at 12 V); overload shutdown off, overheating shutdown on. 0 = plain position mode.
+  float rollRangeSpeed    = 800;  // mm/s, roll_range_speed: above this measured speed the pendulum range and the stick's lean goal
+                                  // shrink by roll_range_speed/|speed|, so fast curves don't hold the servo near stall (sim 2026-12-31). 0 = off.
+  float bodyRollReduction = 1.0;  // body_roll_ratio: servo degrees per degree of pendulum tilt (was the constant ROLL_REDUCTION). Linkage was 2:1 on 2026-12-31, changed to ~1:1 the same day
   float bodyRollOffset    = 0;
   float bodyRollVel       = 500;
   float bodyRollAccel     = 60;    // was 30. 60 together with rollKdSpeed keeps the roll loop stable when cornering at speed (sim/README.md, 3.7)
@@ -46,7 +65,7 @@ struct BB8Params {
   // Roll controller, all in body degrees (gear reduction applied at the output):
   // tilt = rollKff*goal + rollKp*err + rollKi*int(err) - rollKd*gyroRate
   // Note: old rollKp=2 was in servo degrees, equivalent to ~0.55 here.
-  // Tuned in simulation for ROLL_REDUCTION=1, body_roll_accel=30, pendulum 4.5kg@155mm, head ~1kg (see sim/README.md).
+  // Tuned in simulation for a roll reduction of 1 (gains are per pendulum degree, so body_roll_reduction keeps them valid), body_roll_accel=30, pendulum 4.5kg@155mm, head ~1kg (see sim/README.md).
   float rollKp             = 0.5;
   float rollKi             = 0.4;
   float rollKd             = 0.4;  // deg tilt per deg/s of measured roll rate
@@ -68,13 +87,14 @@ struct BB8Params {
 
   // Flags to modify roll behavior
   bool rollDirect          = false;
-  bool rollInhibit         = false;
+  bool rollInhibit         = true;  // off until the roll tests on the stand are done (user, 2026-12-31)
   bool rollDebug           = false;
   bool autoPosControl      = false;
 
   float driveSpeedDeadband = 0.01f;
-  float driveAccelMax      = 1200;   // mm/s^2 ramp on the speed setpoint from the remote (0 = off). Also defines the commanded acceleration for the dome feedforward.
-                                     // Was 2000, which is more than the drive delivers: the pendulum swings far forward and throws the head back (sim/README.md, 6.4).
+  float driveAccelMax      = 3000;   // mm/s^2 ramp on the speed setpoint from the remote (0 = off). Also defines the commanded acceleration for the dome feedforward.
+                                     // Was 1200 while the dome pitch range was wrongly halved (the head hit its stop and nodded back); with the range fixed,
+                                     // 3000 nods back ~7 deg at full stick, dome load about the same (sim/README.md, 6.5).
   float driveDecelMax      = 3000;   // mm/s^2 ramp while braking (0 = same as driveAccelMax). With 1200 for braking too, the droid stopped
                                      // about 30% later than the Cary Christie V1 drive; 3000 stops shorter than Cary at similar dome shear (sim/README.md, 6.5).
   float driveSpeedIMax     = 255;    // Max I share of the drive speed controller in PWM: errI is bounded to +-driveSpeedIMax/(driveSpeedKi*encoder controlGain) (was a fixed errI bound of 255 = ~153 PWM incl. controlGain).
@@ -95,7 +115,7 @@ struct BB8Params {
   bool domeHeadingServoReverse = true;
   bool domeRollServoReverse    = true;
   bool domePitchServoReverse   = false;
-  bool bodyRollServoReverse    = false;
+  bool bodyRollServoReverse    = true;   // 2026-12-31: with the current linkage servo + gives roll - unless reversed
 
   float faDomeAnnealTime     = .5;     // Time it takes for all head axes ot return to 0 after control has been relinquished.
   float faDomeAnnealDelay    = .3;     // Delay before we anneal the head position if button is released
