@@ -52,6 +52,7 @@ void initializeSubsystems() {
   Servos::servos.setTorqueOffOnStop(true);
 
   BB8::bb8.initialize(serialTXSerial);   // the XBee: Monaco over XBee (BBRemotes); unused in the Wi-Fi radio build
+  Servos::servos.setReconfigureCallback([]() { BB8::bb8.setServoParameters(); });
 }
 
 void startSubsystems() {

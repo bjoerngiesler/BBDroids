@@ -32,6 +32,7 @@ void bb8AutotuneLog(const char* line);   // the autotune's log lines, to all con
 
 class BB8: public Subsystem {
 public:
+  void setServoParameters();   // also Servos' reconfigure callback (after "servos start" / a servo reboot)
   static BB8 bb8;
   static BB8Params params_;
 
@@ -117,7 +118,6 @@ protected:
   bool estopLatched();
   void dataFinishedCB(const NodeAddr& addr, uint8_t seqnum);
   void setControlParameters();
-  void setServoParameters();
   float domeRollAngle();
   float domePitchAngle();
 #if BB8_AUTOTUNE
